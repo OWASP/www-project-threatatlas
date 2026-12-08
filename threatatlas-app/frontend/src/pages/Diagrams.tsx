@@ -1807,6 +1807,7 @@ export function DiagramsContent() {
             setActiveModelId(modelId);
             setActiveModel(model);
           }}
+          onProposalFiled={loadPendingCount}
           onProposalApproved={() => {
             if (selectedDiagram) loadElementCounts(selectedDiagram, activeModelId);
           }}

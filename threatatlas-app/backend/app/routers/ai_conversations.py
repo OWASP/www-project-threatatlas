@@ -241,6 +241,28 @@ async def send_message(
 
 # ── Proposal Actions ───────────────────────────────────────────────────────
 
+def _review_diagram(db: Session, conv: AIConversation, user: UserModel):
+    """The conversation's diagram when its product requires review, else None."""
+    from sqlalchemy.orm import joinedload
+
+    diagram = db.query(DiagramModel).options(joinedload(DiagramModel.product)).filter(DiagramModel.id == conv.diagram_id).first()
+    if diagram and (diagram.product.agent_write_mode or "propose") != "direct":
+        if not can_edit_product(user, diagram.product):
+            raise PermissionDenied("Not authorized to modify this diagram")
+        return diagram
+    return None
+
+
+def _file(db: Session, conv: AIConversation, diagram, user: UserModel, picks: list) -> dict:
+    from app.services import changeset_service as svc
+    from app.services.collab_events import publish
+
+    cs = svc.file_ai_proposals(db, diagram, user, conv.id, picks)
+    db.commit()
+    publish(diagram.id, {"type": "changeset_updated", "changeset_id": cs.id})
+    return {"type": "filed", "changeset_id": cs.id, "changeset_name": cs.name, "filed": len(picks)}
+
+
 @router.post("/{conversation_id}/messages/{message_id}/approve-proposal")
 def approve_proposal(
     conversation_id: int,
@@ -259,6 +281,13 @@ def approve_proposal(
     message = db.query(AIMessage).filter(AIMessage.id == message_id).first()
     if not message:
         raise HTTPException(status_code=404, detail="Message not found")
+
+    diagram = _review_diagram(db, conv, current_user)
+    if diagram is not None:
+        proposal = next((p for p in (message.proposals or []) if p["id"] == body.proposal_id), None)
+        if proposal is None or proposal.get("status") != "pending":
+            raise HTTPException(status_code=400, detail="Proposal not found or not pending")
+        return _file(db, conv, diagram, current_user, [(message, proposal)])
 
     from app.services.ai_service import approve_proposal as svc_approve
     try:
@@ -312,6 +341,18 @@ def approve_all_proposals(
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
     _assert_owner(conv, current_user)
+
+    diagram = _review_diagram(db, conv, current_user)
+    if diagram is not None:
+        msgs = db.query(AIMessage).filter(AIMessage.conversation_id == conversation_id).all()
+        picks = [
+            (m, p) for m in msgs for p in (m.proposals or [])
+            if p.get("status") == "pending" and p.get("type") not in ("remove_threat", "remove_mitigation")
+        ]
+        if not picks:
+            return {"type": "filed", "filed": 0, "created_threats": 0, "created_mitigations": 0, "created_models": [], "errors": []}
+        out = _file(db, conv, diagram, current_user, picks)
+        return {**out, "created_threats": 0, "created_mitigations": 0, "created_models": [], "errors": []}
 
     from app.services.ai_service import approve_all_proposals as svc_approve_all
     result = svc_approve_all(

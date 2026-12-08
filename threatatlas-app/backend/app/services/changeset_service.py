@@ -18,6 +18,9 @@ Item ops and their payloads:
   remove_threat    {diagram_threat_id}
   add_mitigation   {model_id | model_item_id, mitigation_id, element_id, element_type,
                     threat_id? | threat_item_id?, status?, comments?}
+  add_custom_threat     {framework_id, name, description?, category?, + add_threat fields minus threat_id}
+                        creates a custom catalog threat on merge, then attaches it
+  add_custom_mitigation {framework_id, name, description?, category?, + add_mitigation fields minus mitigation_id}
   update_mitigation {diagram_mitigation_id, status?, comments?}
   remove_mitigation {diagram_mitigation_id}
 
@@ -46,6 +49,8 @@ OPS = GRAPH_OPS | {
     "add_mitigation",
     "update_mitigation",
     "remove_mitigation",
+    "add_custom_threat",
+    "add_custom_mitigation",
 }
 
 _REQUIRED = {
@@ -60,6 +65,8 @@ _REQUIRED = {
     "add_mitigation": ("mitigation_id", "element_id", "element_type"),
     "update_mitigation": ("diagram_mitigation_id",),
     "remove_mitigation": ("diagram_mitigation_id",),
+    "add_custom_threat": ("framework_id", "name", "element_id", "element_type"),
+    "add_custom_mitigation": ("framework_id", "name", "element_id", "element_type"),
 }
 
 
@@ -75,7 +82,7 @@ def validate_item(op: str, payload: dict[str, Any]) -> None:
     missing = [k for k in _REQUIRED[op] if payload.get(k) in (None, "")]
     if missing:
         raise ChangeSetError(f"{op}: missing {', '.join(missing)}")
-    if op in ("add_threat", "add_mitigation") and payload.get("model_id") is None and payload.get("model_item_id") is None:
+    if op in ("add_threat", "add_mitigation", "add_custom_threat", "add_custom_mitigation") and payload.get("model_id") is None and payload.get("model_item_id") is None:
         raise ChangeSetError(f"{op}: set model_id or model_item_id")
     if op == "upsert_node":
         node = payload["node"]
@@ -258,8 +265,10 @@ def merge(db: Session, cs: ChangeSet, user: User, resolutions: dict[str, str] | 
     """
     from app.routers import diagram_mitigations as dm_router
     from app.routers import diagram_threats as dt_router
+    from app.routers import mitigations as mitigations_router
     from app.routers import models as models_router
-    from app.schemas import DiagramMitigationCreate, DiagramMitigationUpdate
+    from app.routers import threats as threats_router
+    from app.schemas import DiagramMitigationCreate, DiagramMitigationUpdate, MitigationCreate, ThreatCreate
     from app.schemas.model import ModelCreate
     from app.schemas.threat import DiagramThreatCreate, DiagramThreatUpdate
 
@@ -313,6 +322,31 @@ def merge(db: Session, cs: ChangeSet, user: User, resolutions: dict[str, str] | 
                     current_user=user, db=db,
                 )
                 result_id = m["id"] if isinstance(m, dict) else m.id
+            elif item.op in ("add_custom_threat", "add_custom_mitigation"):
+                kb_fields = dict(framework_id=p["framework_id"], name=p["name"], description=p.get("description"), category=p.get("category"))
+                if item.op == "add_custom_threat":
+                    kb = threats_router.create_threat(threat=ThreatCreate(**kb_fields), current_user=user, db=db)
+                    dt = dt_router.create_diagram_threat(
+                        diagram_threat=DiagramThreatCreate(
+                            diagram_id=diagram.id, model_id=ref(p, "model_id", "model_item_id"), threat_id=kb.id,
+                            element_id=p["element_id"], element_type=p["element_type"],
+                            likelihood=p.get("likelihood"), impact=p.get("impact"), comments=p.get("comments") or item.rationale,
+                        ),
+                        current_user=user, db=db,
+                    )
+                    result_id = dt.id
+                else:
+                    kb = mitigations_router.create_mitigation(mitigation=MitigationCreate(**kb_fields), current_user=user, db=db)
+                    dm = dm_router.create_diagram_mitigation(
+                        diagram_mitigation=DiagramMitigationCreate(
+                            diagram_id=diagram.id, model_id=ref(p, "model_id", "model_item_id"), mitigation_id=kb.id,
+                            element_id=p["element_id"], element_type=p["element_type"],
+                            threat_id=ref(p, "threat_id", "threat_item_id"), status=p.get("status") or "proposed",
+                            comments=p.get("comments") or item.rationale,
+                        ),
+                        current_user=user, db=db,
+                    )
+                    result_id = dm.id
             elif item.op == "add_threat":
                 dt = dt_router.create_diagram_threat(
                     diagram_threat=DiagramThreatCreate(
@@ -457,3 +491,93 @@ def serialize(cs: ChangeSet, with_items: bool = True) -> dict:
         ]
         out["conflicts"] = conflicts(cs) if cs.status == "open" else []
     return out
+
+
+# ── Built-in assistant proposals → review items ──────────────────────────────
+
+def item_from_ai_proposal(p: dict, model_items: dict[str, int], threat_items: dict[str, int]) -> dict | None:
+    """Map an in-app assistant proposal (AIMessage.proposals[...]) to a review item.
+
+    `model_items`/`threat_items` map assistant proposal ids to item ids already
+    filed in the same branch, so cross-references survive the move.
+    """
+    t = p.get("type")
+    model_ref: dict = {}
+    if p.get("model_id"):
+        model_ref = {"model_id": p["model_id"]}
+    elif p.get("pending_model_proposal_id") in model_items:
+        model_ref = {"model_item_id": model_items[p["pending_model_proposal_id"]]}
+    threat_ref: dict = {}
+    if p.get("for_threat_proposal_id") in threat_items:
+        threat_ref = {"threat_item_id": threat_items[p["for_threat_proposal_id"]]}
+    elem = {"element_id": p.get("element_id"), "element_type": p.get("element_type") or "node"}
+    rationale = p.get("reasoning")
+
+    if t == "create_model":
+        return {"op": "add_model", "payload": {"framework_id": p["framework_id"], "name": p.get("name") or "Model"}, "rationale": rationale}
+    if t == "threat":
+        return {"op": "add_threat", "rationale": rationale, "payload": {
+            **model_ref, **elem, "threat_id": p["threat_id"], "likelihood": p.get("likelihood"), "impact": p.get("impact")}}
+    if t == "mitigation":
+        return {"op": "add_mitigation", "rationale": rationale, "payload": {**model_ref, **elem, **threat_ref, "mitigation_id": p["mitigation_id"]}}
+    if t == "suggest_kb_threat":
+        return {"op": "add_custom_threat", "rationale": rationale, "payload": {
+            **model_ref, **elem, "framework_id": p.get("framework_id"), "name": p["name"], "description": p.get("description"),
+            "category": p.get("category"), "likelihood": p.get("likelihood"), "impact": p.get("impact")}}
+    if t == "suggest_kb_mitigation":
+        return {"op": "add_custom_mitigation", "rationale": rationale, "payload": {
+            **model_ref, **elem, **threat_ref, "framework_id": p.get("framework_id"), "name": p["name"],
+            "description": p.get("description"), "category": p.get("category")}}
+    if t == "update_risk":
+        return {"op": "update_threat", "rationale": rationale, "payload": {
+            "diagram_threat_id": p["diagram_threat_id"], "likelihood": p["likelihood"], "impact": p["impact"]}}
+    if t == "remove_threat":
+        return {"op": "remove_threat", "rationale": rationale, "payload": {"diagram_threat_id": p["diagram_item_id"]}}
+    if t == "remove_mitigation":
+        return {"op": "remove_mitigation", "rationale": rationale, "payload": {"diagram_mitigation_id": p["diagram_item_id"]}}
+    return None
+
+
+def file_ai_proposals(db: Session, diagram: Diagram, user: User, conversation_id: int, picks: list[tuple]) -> ChangeSet:
+    """File assistant proposals (list of (message, proposal)) on the conversation's open branch.
+
+    Marks each proposal `status="filed"` with its branch and item id. Models go
+    first so threats/mitigations in the same batch can reference them.
+    """
+    name = f"AI assistant (chat #{conversation_id})"
+    cs = (
+        db.query(ChangeSet)
+        .filter(ChangeSet.diagram_id == diagram.id, ChangeSet.status == "open", ChangeSet.name == name)
+        .first()
+    ) or open_changeset(db, diagram, user, name, agent_name="ThreatAtlas assistant")
+
+    # Earlier filings in this conversation can be referenced too.
+    model_items: dict[str, int] = {}
+    threat_items: dict[str, int] = {}
+    from app.models.ai import AIMessage
+
+    for msg in db.query(AIMessage).filter(AIMessage.conversation_id == conversation_id).all():
+        for p in msg.proposals or []:
+            if p.get("changeset_item_id") and p.get("changeset_id") == cs.id:
+                (model_items if p.get("type") == "create_model" else threat_items)[p["id"]] = p["changeset_item_id"]
+
+    order = {"create_model": 0, "threat": 1, "suggest_kb_threat": 1}
+    picks = sorted(picks, key=lambda mp: order.get(mp[1].get("type"), 2))
+    filed: dict[int, dict[str, dict]] = {}
+    for msg, p in picks:
+        raw = item_from_ai_proposal(p, model_items, threat_items)
+        if raw is None:
+            continue
+        [item] = add_items(db, cs, [raw])
+        if p.get("type") == "create_model":
+            model_items[p["id"]] = item.id
+        elif p.get("type") in ("threat", "suggest_kb_threat"):
+            threat_items[p["id"]] = item.id
+        filed.setdefault(msg.id, {})[p["id"]] = {"status": "filed", "changeset_id": cs.id, "changeset_item_id": item.id}
+
+    for msg, _ in picks:
+        updates = filed.get(msg.id)
+        if updates:
+            msg.proposals = [{**p, **updates[p["id"]]} if p["id"] in updates else p for p in (msg.proposals or [])]
+    db.flush()
+    return cs
