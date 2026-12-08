@@ -83,6 +83,7 @@ interface Product {
   owner_name: string | null;
   owner_email: string | null;
   jira_project_key: string | null;
+  agent_write_mode?: 'propose' | 'direct';
   can_edit: boolean;
   created_at: string;
   updated_at: string;
@@ -161,6 +162,7 @@ export default function Products() {
     owner_name: '',
     owner_email: '',
     jira_project_key: '',
+    agent_write_mode: 'propose' as 'propose' | 'direct',
   });
 
   useEffect(() => {
@@ -203,6 +205,8 @@ export default function Products() {
         owner_name: formData.owner_name || null,
         owner_email: formData.owner_email || null,
         jira_project_key: formData.jira_project_key.trim().toUpperCase() || null,
+        // backend rejects non-owners changing this; only send when changed
+        ...(formData.agent_write_mode !== (selectedProduct.agent_write_mode ?? 'propose') && { agent_write_mode: formData.agent_write_mode }),
       });
       setEditOpen(false);
       setSelectedProduct(null);
@@ -273,6 +277,7 @@ export default function Products() {
       owner_name: product.owner_name || '',
       owner_email: product.owner_email || '',
       jira_project_key: product.jira_project_key || '',
+      agent_write_mode: product.agent_write_mode ?? 'propose',
     });
     setEditOpen(true);
   };
@@ -656,6 +661,22 @@ export default function Products() {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="edit-agent-mode">AI agent writes</Label>
+              <Select
+                value={formData.agent_write_mode}
+                onValueChange={(v) => setFormData({ ...formData, agent_write_mode: v as 'propose' | 'direct' })}
+              >
+                <SelectTrigger id="edit-agent-mode"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="propose">Require review (recommended)</SelectItem>
+                  <SelectItem value="direct">Apply directly</SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                Review: agent changes land on a review branch until a human merges them. Only product owners and admins can change this.
+              </p>
             </div>
             <div className="grid gap-2">
               <Label htmlFor="edit-repo">Repository URL</Label>

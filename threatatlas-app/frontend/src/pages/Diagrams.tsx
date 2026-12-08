@@ -27,7 +27,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import '@xyflow/react/dist/style.css';
-import { productsApi, diagramsApi, diagramThreatsApi, diagramMitigationsApi } from '@/lib/api';
+import { productsApi, diagramsApi, diagramThreatsApi, diagramMitigationsApi, changesetsApi } from '@/lib/api';
 import { findContainingBoundary, normalizeBoundaryChildren, reparentBoundaryChild } from '@/lib/canvasBoundaries';
 import { toJpeg } from 'html-to-image';
 import { useAuth } from '@/contexts/AuthContext';
@@ -86,6 +86,7 @@ import {
   PanelRight,
   ImageIcon,
   FileJson,
+  GitBranch,
 } from 'lucide-react';
 import { buildTmBom } from '@/lib/tmbom';
 import {
@@ -98,6 +99,8 @@ import DiagramNode from '@/components/DiagramNode';
 import DiagramEdge from '@/components/DiagramEdge';
 import NewDiagramWizard from '@/components/NewDiagramWizard';
 import DiagramVersionHistory from '@/components/DiagramVersionHistory';
+import ReviewPanel from '@/components/ReviewPanel';
+import { repoShortName } from '@/lib/changesets';
 import DiagramVersionComparison from '@/components/DiagramVersionComparison';
 import ModelSelector from '@/components/ModelSelector';
 import { ImportDrawioButton } from '@/components/ImportDrawioButton';
@@ -121,6 +124,9 @@ interface Diagram {
   name: string;
   diagram_data: any;
   can_edit: boolean;
+  source_repo_url?: string | null;
+  source_commit?: string | null;
+  latest_commit?: string | null;
 }
 
 const nodeTypes = {
@@ -152,6 +158,17 @@ export function DiagramsContent() {
   const isApplyingRemoteRef = useRef(false);
 
   // ── Real-time collaboration presence ──────────────────────────────────────
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [reviewRefresh, setReviewRefresh] = useState(0);
+  const [pendingCount, setPendingCount] = useState(0);
+  const loadDiagramRef = useRef<((id: number) => void) | null>(null);
+  const loadPendingCount = () => {
+    const id = selectedDiagramRef.current;
+    if (!id) { setPendingCount(0); return; }
+    changesetsApi.list(id, 'open')
+      .then(r => setPendingCount(r.data.reduce((n, c) => n + (c.counts.pending ?? 0), 0)))
+      .catch(() => {});
+  };
   const [selectedDiagramForCollab, setSelectedDiagramForCollab] = useState<number | null>(null);
   const { users: collabUsers, cursors: collabCursors, notifyDiagramSaved, sendCursorMove, sendDiagramSync } =
     useCollaboration({
@@ -162,6 +179,15 @@ export function DiagramsContent() {
         setNodes(normalizeBoundaryChildren(remoteNodes));
         setEdges(remoteEdges);
         requestAnimationFrame(() => { isApplyingRemoteRef.current = false; });
+      },
+      onChangesetUpdated: () => {
+        setReviewRefresh(k => k + 1);
+        loadPendingCount();
+      },
+      onChangesetMerged: () => {
+        if (selectedDiagramRef.current) loadDiagramRef.current?.(selectedDiagramRef.current);
+        setReviewRefresh(k => k + 1);
+        loadPendingCount();
       },
       onRemoteSave: (userName) => {
         // Refresh threat/mitigation badges silently when a collaborator saves
@@ -178,6 +204,7 @@ export function DiagramsContent() {
   const [selectedDiagram, setSelectedDiagram] = useState<number | null>(null);
   const [diagramCanEdit, setDiagramCanEdit] = useState(false);
   const [diagramName, setDiagramName] = useState('');
+  const [diagramSource, setDiagramSource] = useState<Pick<Diagram, 'source_repo_url' | 'source_commit' | 'latest_commit'>>({});
   const [saving, setSaving] = useState(false);
   const selectedProductData = products.find(product => product.id === selectedProduct);
   const canEditProduct = canWrite && selectedProductData?.can_edit === true;
@@ -564,6 +591,8 @@ export function DiagramsContent() {
       const diagram = response.data;
       setDiagramCanEdit(diagram.can_edit === true);
       setDiagramName(diagram.name);
+      setDiagramSource({ source_repo_url: diagram.source_repo_url, source_commit: diagram.source_commit, latest_commit: diagram.latest_commit });
+      loadPendingCount();
       setCurrentVersion(diagram.current_version || 0);
 
       if (diagram.diagram_data) {
@@ -586,6 +615,8 @@ export function DiagramsContent() {
       toast.error('Failed to load diagram.');
     }
   };
+
+  loadDiagramRef.current = loadDiagram;
 
   const handleCreateDiagram = async () => {
     if (!selectedProduct || !canEditProduct) return;
@@ -1309,6 +1340,17 @@ export function DiagramsContent() {
               Read only
             </Badge>
           )}
+          {diagramSource.source_repo_url && (
+            <span className="text-[11px] text-muted-foreground shrink-0" title={diagramSource.source_repo_url}>
+              {repoShortName(diagramSource.source_repo_url)}
+              {diagramSource.source_commit && <> @ {diagramSource.source_commit.slice(0, 7)}</>}
+              {diagramSource.source_commit && diagramSource.latest_commit && diagramSource.source_commit !== diagramSource.latest_commit && (
+                <span className="text-amber-600 ml-1">
+                  model at {diagramSource.source_commit.slice(0, 7)}, agent saw {diagramSource.latest_commit.slice(0, 7)}
+                </span>
+              )}
+            </span>
+          )}
           {autoSaveStatus === 'saved' && !saving && (
             <span className="text-[11px] text-success font-medium flex items-center gap-1 shrink-0">
               <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
@@ -1426,6 +1468,17 @@ export function DiagramsContent() {
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>Version History</TooltipContent>
+                </Tooltip>
+
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2" onClick={() => setReviewOpen(true)} disabled={!selectedDiagram}>
+                      <GitBranch className="h-4 w-4" />
+                      <span className="text-xs">Review</span>
+                      {pendingCount > 0 && <Badge className="h-4 px-1.5 text-[10px]">{pendingCount}</Badge>}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Review proposed changes</TooltipContent>
                 </Tooltip>
 
                 <div className="h-4 w-px bg-border/60 mx-0.5" />
@@ -1870,6 +1923,20 @@ export function DiagramsContent() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {selectedDiagram && (
+        <ReviewPanel
+          open={reviewOpen}
+          onOpenChange={setReviewOpen}
+          diagramId={selectedDiagram}
+          canEdit={canEditDiagram}
+          currentNodes={nodes}
+          currentEdges={edges}
+          refreshKey={reviewRefresh}
+          onChanged={loadPendingCount}
+          onMerged={() => { loadDiagram(selectedDiagram); loadPendingCount(); }}
+        />
+      )}
 
       {/* Version History Sheet */}
       <DiagramVersionHistory

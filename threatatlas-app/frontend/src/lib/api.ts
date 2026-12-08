@@ -254,6 +254,7 @@ export interface ProductInput {
   owner_email?: string | null;
   reviewer?: string | null;
   contributors?: string | null;
+  agent_write_mode?: 'propose' | 'direct';
 }
 
 export const productsApi = {
@@ -333,6 +334,70 @@ export const diagramVersionsApi = {
   restore: (diagramId: number, versionNumber: number) => api.post(`/diagram-versions/${diagramId}/versions/${versionNumber}/restore`),
   compare: (diagramId: number, fromVersion: number, toVersion: number) => api.get(`/diagram-versions/${diagramId}/versions/compare`, { params: { from_version: fromVersion, to_version: toVersion } }),
   delete: (diagramId: number, versionNumber: number) => api.delete(`/diagram-versions/${diagramId}/versions/${versionNumber}`),
+};
+
+// Review branches (changesets)
+export type ChangeSetStatus = 'open' | 'merged' | 'closed';
+export type ChangeItemStatus = 'pending' | 'approved' | 'rejected' | 'applied' | 'failed';
+
+export interface ChangeSetSummary {
+  id: number;
+  diagram_id: number;
+  name: string;
+  summary: string | null;
+  status: ChangeSetStatus;
+  base_version: number;
+  author_id: number;
+  author_name: string;
+  agent_name: string | null;
+  source_repo_url: string | null;
+  source_commit: string | null;
+  merged_version: number | null;
+  merged_at: string | null;
+  created_at: string;
+  counts: Partial<Record<ChangeItemStatus, number>>;
+}
+
+export interface ChangeItem {
+  id: number;
+  op: string;
+  payload: Record<string, any>;
+  rationale: string | null;
+  evidence: { path: string; line?: number; note?: string }[] | null;
+  status: ChangeItemStatus;
+  review_note: string | null;
+  reviewer_name: string | null;
+  reviewed_at: string | null;
+  result_id: number | null;
+  error: string | null;
+}
+
+export interface ChangeConflict {
+  element_id: string;
+  item_id: number;
+  base: any;
+  main: any;
+}
+
+export interface ChangeSet extends ChangeSetSummary {
+  items: ChangeItem[];
+  conflicts: ChangeConflict[];
+}
+
+export const changesetsApi = {
+  list: (diagramId: number, status_filter?: ChangeSetStatus) =>
+    api.get<ChangeSetSummary[]>(`/diagrams/${diagramId}/changesets`, { params: { status_filter } }),
+  get: (diagramId: number, id: number) => api.get<ChangeSet>(`/diagrams/${diagramId}/changesets/${id}`),
+  preview: (diagramId: number, id: number) =>
+    api.get<{ nodes: any[]; edges: any[] }>(`/diagrams/${diagramId}/changesets/${id}/preview`),
+  review: (diagramId: number, id: number, data: { item_ids?: number[]; decision: 'approved' | 'rejected' | 'pending'; note?: string }) =>
+    api.post(`/diagrams/${diagramId}/changesets/${id}/review`, data),
+  merge: (diagramId: number, id: number, resolutions?: Record<string, 'branch' | 'main'>) =>
+    api.post<{ applied: number; failed: number; version: number; status: ChangeSetStatus; changeset: ChangeSet }>(
+      `/diagrams/${diagramId}/changesets/${id}/merge`, { resolutions }),
+  close: (diagramId: number, id: number) => api.post(`/diagrams/${diagramId}/changesets/${id}/close`),
+  create: (diagramId: number, data: { name: string; summary?: string; items: any[] }) =>
+    api.post(`/diagrams/${diagramId}/changesets`, data),
 };
 
 // Model API

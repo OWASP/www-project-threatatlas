@@ -28,6 +28,8 @@ interface UseCollaborationOptions {
   enabled: boolean;
   onRemoteSync?: (nodes: any[], edges: any[]) => void;
   onRemoteSave?: (userName: string) => void;
+  onChangesetUpdated?: (changesetId: number) => void;
+  onChangesetMerged?: (changesetId: number) => void;
 }
 
 const MAX_RETRIES = 5;
@@ -41,11 +43,17 @@ export function useCollaboration({
   enabled,
   onRemoteSync,
   onRemoteSave,
+  onChangesetUpdated,
+  onChangesetMerged,
 }: UseCollaborationOptions): UseCollaborationResult {
   const [users, setUsers] = useState<CollabUser[]>([]);
   const [cursors, setCursors] = useState<CollabCursor[]>([]);
   const onRemoteSaveRef = useRef(onRemoteSave);
   onRemoteSaveRef.current = onRemoteSave;
+  const onChangesetUpdatedRef = useRef(onChangesetUpdated);
+  onChangesetUpdatedRef.current = onChangesetUpdated;
+  const onChangesetMergedRef = useRef(onChangesetMerged);
+  onChangesetMergedRef.current = onChangesetMerged;
 
   const wsRef = useRef<WebSocket | null>(null);
   const retryCountRef = useRef(0);
@@ -121,6 +129,12 @@ export function useCollaboration({
               break;
             case 'diagram_updated':
               try { onRemoteSaveRef.current?.(msg.user_name as string); } catch (e) { console.error('[collab] onRemoteSave error', e); }
+              break;
+            case 'changeset_updated':
+              onChangesetUpdatedRef.current?.(msg.changeset_id as number);
+              break;
+            case 'diagram_saved':
+              if (msg.source === 'changeset_merge') onChangesetMergedRef.current?.(msg.changeset_id as number);
               break;
             case 'cursor_update':
               setCursors((prev) => {
