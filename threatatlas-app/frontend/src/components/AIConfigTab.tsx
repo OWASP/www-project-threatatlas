@@ -29,9 +29,9 @@ const PROVIDER_MODELS: Record<string, { id: string; label: string }[]> = {
   ],
   anthropic: [
     // Claude 4.x family (2025-2026)
-    { id: 'claude-opus-4-7',           label: 'Claude Opus 4.7' },
-    { id: 'claude-sonnet-4-6',         label: 'Claude Sonnet 4.6' },
-    { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5' },
+    { id: 'claude-opus-5-5',   label: 'Claude Opus 5.5' },
+    { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+    { id: 'claude-haiku-5-5',  label: 'Claude Haiku 5.5' },
   ],
   openai_compatible: [],
 };
@@ -56,6 +56,9 @@ const TOKEN_PRICING: Array<{ prefix: string; input: number; output: number; labe
   { prefix: 'o1-mini',        input: 1.10,  output: 4.40,   label: 'o1 Mini' },
   { prefix: 'o1',             input: 15.00, output: 60.00,  label: 'o1' },
   // ── Anthropic ───────────────────────────────────────────────────────────────
+  { prefix: 'claude-opus-5-5',   input: 5.00,  output: 25.00, label: 'Claude Opus 5.5' },
+  { prefix: 'claude-sonnet-5-5', input: 3.00,  output: 15.00, label: 'Claude Sonnet 5.5' },
+  { prefix: 'claude-haiku-5-5',  input: 1.00,  output: 5.00,  label: 'Claude Haiku 5.5' },
   { prefix: 'claude-opus-4-7',   input: 5.00,  output: 25.00, label: 'Claude Opus 4.7' },
   { prefix: 'claude-sonnet-4-6', input: 3.00,  output: 15.00, label: 'Claude Sonnet 4.6' },
   { prefix: 'claude-haiku-4-5',  input: 1.00,  output: 5.00,  label: 'Claude Haiku 4.5' },
@@ -207,8 +210,8 @@ export default function AIConfigTab() {
   const [modelName, setModelName] = useState('gpt-4o');
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState('');
-  const [temperature, setTemperature] = useState(0.7);
-  const [maxTokens, setMaxTokens] = useState(4096);
+  const [temperature, setTemperature] = useState(0.2);
+  const [maxTokens, setMaxTokens] = useState(8192);
 
   useEffect(() => {
     loadConfig();
@@ -487,9 +490,9 @@ export default function AIConfigTab() {
             <Input
               type="number"
               min={256}
-              max={32000}
+              max={128000}
               value={maxTokens}
-              onChange={(e) => setMaxTokens(parseInt(e.target.value) || 4096)}
+              onChange={(e) => setMaxTokens(parseInt(e.target.value) || 8192)}
             />
           </div>
 

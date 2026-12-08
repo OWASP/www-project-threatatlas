@@ -8,7 +8,7 @@ by any API endpoint; callers use mask_api_key() for display.
 import base64
 import hashlib
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
@@ -39,16 +39,22 @@ def _fernet_instance() -> Fernet:
     return _fernet
 
 
+class DecryptionError(ValueError):
+    """Stored secret can't be decrypted (SECRET_KEY rotated or data corrupt)."""
+
 def encrypt_api_key(plaintext: str) -> bytes:
     return _fernet_instance().encrypt(plaintext.encode())
 
 
 def decrypt_api_key(ciphertext: bytes) -> str:
-    return _fernet_instance().decrypt(ciphertext).decode()
+    try:
+        return _fernet_instance().decrypt(ciphertext).decode()
+    except InvalidToken as exc:
+        raise DecryptionError("Stored AI API key can't be decrypted; re-enter it in Settings.") from exc
 
 
 def mask_api_key(plaintext: str) -> str:
     """Return a display-safe masked version, e.g. 'sk-abc...****'."""
     if len(plaintext) <= 8:
         return "****"
-    return plaintext[:6] + "...****"
+    return plaintext[:3] + "...****"

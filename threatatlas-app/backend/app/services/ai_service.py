@@ -134,7 +134,12 @@ async def stream_chat(
         events_queue=events_queue,
     )
 
-    agent = build_agent(config)
+    from app.ai.encryption import DecryptionError
+    try:
+        agent = build_agent(config)
+    except DecryptionError as exc:
+        yield f'data: {json.dumps({"error": str(exc)})}\n\n'
+        return
     all_chunks: list[str] = []
 
     # Immediate heartbeat keeps SSE connection alive before the agent starts
