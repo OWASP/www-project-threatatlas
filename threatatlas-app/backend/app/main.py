@@ -39,6 +39,7 @@ from app.routers import ai_config, ai_conversations
 from app.routers import api_tokens
 from app.routers import audit
 from app.routers import collaboration
+from app.routers import changesets
 from app.routers import integrations
 from app.routers import component_templates
 from app.routers import search
@@ -64,6 +65,9 @@ async def lifespan(app: FastAPI):
     from app.seed import seed_knowledge_base
 
     seed_knowledge_base()
+    import asyncio
+    from app.services.collab_events import bind_loop
+    bind_loop(asyncio.get_running_loop())
     async with AsyncExitStack() as stack:
         await stack.enter_async_context(mcp.session_manager.run())
         yield
@@ -154,6 +158,7 @@ app.include_router(analytics.router, prefix="/api")
 app.include_router(attack.router, prefix="/api")
 app.include_router(approvals.router, prefix="/api")
 app.include_router(notifications.router, prefix="/api")
+app.include_router(changesets.router, prefix="/api")
 # WebSocket collaboration endpoint — no /api prefix, lives at /ws/diagrams/{id}
 app.include_router(collaboration.router)
 # SCIM endpoints are mounted at /scim/v2 (not /api) per RFC 7644 convention.

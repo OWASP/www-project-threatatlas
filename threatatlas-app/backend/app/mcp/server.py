@@ -52,5 +52,6 @@ mcp = FastMCP(
 )
 
 import app.mcp.tools  # noqa: E402,F401  (registers @mcp.tool() functions)
+import app.mcp.prompts  # noqa: E402,F401  (registers prompts and resources)
 
 mcp_asgi_app = McpDbSessionMiddleware(mcp.streamable_http_app())

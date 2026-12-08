@@ -31,6 +31,10 @@ class Diagram(DiagramBase):
     can_edit: bool = False
     current_version: int = 0
     auto_version: bool = True
+    source_repo_url: str | None = None
+    source_ref: str | None = None
+    source_commit: str | None = None
+    latest_commit: str | None = None
     created_at: datetime
     updated_at: datetime
 

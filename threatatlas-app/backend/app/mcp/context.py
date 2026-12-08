@@ -21,6 +21,18 @@ from app.models import User
 class McpActor(NamedTuple):
     user: User
     db: Session
+    client_id: str | None = None
+
+    @property
+    def agent_name(self) -> str:
+        """Human-readable name of the connected MCP client (from OAuth registration)."""
+        from app.models.mcp_oauth import McpOAuthClient
+
+        if self.client_id:
+            row = self.db.query(McpOAuthClient).filter(McpOAuthClient.client_id == self.client_id).first()
+            if row is not None and row.client_name:
+                return row.client_name[:200]
+        return "MCP agent"
 
 
 _db: ContextVar[Session] = ContextVar("mcp_db_session")
@@ -63,4 +75,4 @@ def get_mcp_actor() -> McpActor:
     user = db.query(User).filter(User.id == int(access_token.subject)).first()
     if user is None or not user.is_active:
         raise LookupError("MCP access token subject does not map to an active user")
-    return McpActor(user=user, db=db)
+    return McpActor(user=user, db=db, client_id=access_token.client_id)

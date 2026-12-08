@@ -18,7 +18,12 @@ class Diagram(Base):
     diagram_data = Column(JSON, nullable=True)  # Stores ReactFlow nodes and edges
     current_version = Column(Integer, default=0, nullable=False)  # Track latest version number
     auto_version = Column(Boolean, default=True, nullable=False)  # Enable/disable auto-versioning
-    snapshot = Column(Text, nullable=True)  # Base64 JPEG screenshot for reports
+    snapshot = Column(Text, nullable=True)
+    # Where this model was derived from (set by agents via MCP link_source)
+    source_repo_url = Column(String(500), nullable=True)
+    source_ref = Column(String(200), nullable=True)
+    source_commit = Column(String(100), nullable=True)
+    latest_commit = Column(String(100), nullable=True)  # newest commit an agent has reported  # Base64 JPEG screenshot for reports
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

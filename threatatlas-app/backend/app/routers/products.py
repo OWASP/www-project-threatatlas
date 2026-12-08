@@ -301,6 +301,12 @@ def update_product(
         raise PermissionDenied("Not authorized to edit this product")
 
     update_data = product.model_dump(exclude_unset=True)
+    if update_data.get("agent_write_mode") not in (None, db_product.agent_write_mode):
+        is_owner = db_product.user_id == current_user.id or any(
+            c.user_id == current_user.id and c.role == "owner" for c in db_product.collaborators
+        )
+        if not (is_owner or current_user.effective_role == "admin"):
+            raise PermissionDenied("Only product owners or admins can change the agent write mode")
     for field, value in update_data.items():
         setattr(db_product, field, value)
 

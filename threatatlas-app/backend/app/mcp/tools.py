@@ -14,6 +14,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.mcp.context import get_mcp_actor
 from app.mcp.server import mcp
+from app.services import changeset_service as changeset_svc
+from app.services.collab_events import publish
 from app.routers import component_templates as component_templates_router
 from app.routers import diagram_mitigations as diagram_mitigations_router
 from app.routers import diagram_threats as diagram_threats_router
@@ -152,6 +154,83 @@ def _partial(model_cls: type, **kwargs) -> Any:
     caller didn't specify stay unset — routers use model_dump(exclude_unset=True)
     for partial updates, so an explicit None here would wrongly clear a field."""
     return model_cls(**{k: v for k, v in kwargs.items() if v is not None})
+
+
+def _diagram_of(actor, model_cls, row_id: int):
+    from app.models import DiagramMitigation as DMORM, DiagramThreat as DTORM
+
+    orm = DTORM if model_cls == "threat" else DMORM
+    row = actor.db.query(orm).filter(orm.id == row_id).first()
+    if row is None:
+        raise ValueError(f"404: diagram {model_cls} {row_id} not found")
+    return _diagram_for_write(actor, row.diagram_id)
+
+
+# ── Proposal routing ─────────────────────────────────────────────────────────
+# Products default to agent_write_mode="propose": diagram, threat and
+# mitigation writes from MCP become items on a reviewable branch instead of
+# changing the diagram. A human approves and merges them in the web UI; MCP
+# has no tool to approve or merge, so an agent can never land its own work.
+
+def _diagram_for_write(actor, diagram_id: int):
+    from app.models import Diagram as DiagramORM
+    from app.routers.diagram_versions import check_diagram_edit
+
+    return _call(check_diagram_edit, diagram_id, actor.user, actor.db)
+
+
+def _proposes(diagram) -> bool:
+    return (diagram.product.agent_write_mode or "propose") != "direct"
+
+
+def _open_branch(actor, diagram, branch_id: int | None = None, branch_name: str | None = None):
+    """Return the agent's branch: the given one, else its newest open one, else a new one."""
+    from app.models import ChangeSet
+
+    q = actor.db.query(ChangeSet).filter(ChangeSet.diagram_id == diagram.id, ChangeSet.status == "open")
+    if branch_id is not None:
+        cs = q.filter(ChangeSet.id == branch_id).first()
+        if cs is None:
+            raise ValueError(f"No open branch {branch_id} on diagram {diagram.id}")
+        return cs
+    cs = q.filter(ChangeSet.author_id == actor.user.id, ChangeSet.agent_name == actor.agent_name).order_by(ChangeSet.id.desc()).first()
+    if cs is None:
+        cs = changeset_svc.open_changeset(actor.db, diagram, actor.user, branch_name or f"{actor.agent_name} proposal", agent_name=actor.agent_name)
+    return cs
+
+
+def _propose(actor, diagram, items: list[dict], branch_id: int | None = None) -> dict:
+    cs = _open_branch(actor, diagram, branch_id)
+    try:
+        created = changeset_svc.add_items(actor.db, cs, items)
+    except changeset_svc.ChangeSetError as exc:
+        actor.db.rollback()
+        raise ValueError(str(exc)) from exc
+    actor.db.commit()
+    publish(diagram.id, {"type": "changeset_updated", "changeset_id": cs.id})
+    return {
+        "proposed": True,
+        "branch_id": cs.id,
+        "branch_name": cs.name,
+        "item_ids": [i.id for i in created],
+        "note": "Pending human review in ThreatAtlas. Poll get_branch for decisions; nothing is applied until a human merges.",
+    }
+
+
+def _graph_diff_items(old: dict | None, new: dict) -> list[dict]:
+    """Turn a full-graph replacement into node/edge upsert/delete items."""
+    old = old or {}
+    items: list[dict] = []
+    for kind, key in (("node", "nodes"), ("edge", "edges")):
+        before = {e.get("id"): e for e in old.get(key, [])}
+        after = {e.get("id"): e for e in new.get(key, [])}
+        for eid, el in after.items():
+            if before.get(eid) != el:
+                items.append({"op": f"upsert_{kind}", "payload": {kind: el}})
+        for eid in before.keys() - after.keys():
+            items.append({"op": f"delete_{kind}", "payload": {f"{kind}_id": eid}})
+    # Deleting nodes after edges keeps the review list readable.
+    return sorted(items, key=lambda i: i["op"] == "delete_node")
 
 
 @mcp.tool()
@@ -321,8 +400,14 @@ def update_diagram(
     description: str | None = None,
     diagram_data: MCPDiagramData | None = None,
     version_comment: str | None = None,
+    branch_id: int | None = None,
 ) -> dict:
     """Update a diagram, including replacing its full diagram_data (nodes/edges).
+
+    REVIEW: on products in "propose" mode (the default) a diagram_data change is
+    not applied. It is diffed against the current graph and filed as
+    node/edge items on your open review branch (or `branch_id`); the result
+    says `proposed: true`. A human approves and merges it in the web UI.
 
     This is the core "draw via AI" tool: compute the complete React Flow graph
     and pass it as `diagram_data` to redraw the diagram. Every node uses
@@ -333,6 +418,13 @@ def update_diagram(
     Passing `version_comment` snapshots a version even if auto-versioning is
     off."""
     actor = get_mcp_actor()
+    diagram = _diagram_for_write(actor, diagram_id)
+    if diagram_data is not None and _proposes(diagram):
+        new = diagram_data.model_dump(mode="json", by_alias=True)
+        items = _graph_diff_items(diagram.diagram_data, new)
+        if not items:
+            return {"proposed": False, "note": "No graph changes compared to the current diagram."}
+        return _propose(actor, diagram, items, branch_id)
     payload = _partial(
         DiagramUpdate,
         name=name,
@@ -506,12 +598,23 @@ def identify_threat_on_diagram(
     impact: int | None = None,
     status: str = "identified",
     comments: str | None = None,
+    branch_id: int | None = None,
 ) -> dict:
     """Identify a threat on a diagram element.
+
+    REVIEW: in "propose" mode (default) this files an `add_threat` item on your
+    review branch instead; put your reasoning in `comments`. Prefer
+    propose_changes to batch many threats with rationale and evidence.
 
     `likelihood` and `impact` (1-5 each) drive automatic risk scoring — the
     response's `risk_score`/`severity` are computed server-side from them."""
     actor = get_mcp_actor()
+    diagram = _diagram_for_write(actor, diagram_id)
+    if _proposes(diagram):
+        return _propose(actor, diagram, [{"op": "add_threat", "rationale": comments, "payload": {
+            "model_id": model_id, "threat_id": threat_id, "element_id": element_id, "element_type": element_type,
+            "likelihood": likelihood, "impact": impact, "comments": comments,
+        }}], branch_id)
     payload = DiagramThreatCreate(
         diagram_id=diagram_id,
         model_id=model_id,
@@ -542,14 +645,27 @@ def update_diagram_threat(
     residual_likelihood: int | None = None,
     residual_impact: int | None = None,
     residual_comments: str | None = None,
+    rationale: str | None = None,
 ) -> dict:
     """Update a diagram threat's status/comments and/or risk assessments.
+
+    REVIEW: in "propose" mode (default) this files an `update_threat` item on
+    your review branch; explain the change in `rationale`.
 
     Setting `likelihood`/`impact` (1-5 each) recalculates inherent risk.
     Residual risk is a separate manual reassessment after controls are in place;
     mitigation statuses do not alter either score. Acceptance/approval fields
     remain reserved for human approvers."""
     actor = get_mcp_actor()
+    diagram = _diagram_of(actor, "threat", diagram_threat_id)
+    if _proposes(diagram):
+        fields = {k: v for k, v in dict(
+            status=status, comments=comments, likelihood=likelihood, impact=impact,
+            residual_likelihood=residual_likelihood, residual_impact=residual_impact,
+            residual_comments=residual_comments,
+        ).items() if v is not None}
+        return _propose(actor, diagram, [{"op": "update_threat", "rationale": rationale,
+                                          "payload": {"diagram_threat_id": diagram_threat_id, **fields}}])
     payload = _partial(
         DiagramThreatUpdate,
         status=status,
@@ -571,9 +687,15 @@ def update_diagram_threat(
 
 
 @mcp.tool()
-def delete_diagram_threat(diagram_threat_id: int) -> None:
-    """Remove a threat from a diagram element."""
+def delete_diagram_threat(diagram_threat_id: int, rationale: str | None = None) -> dict | None:
+    """Remove a threat from a diagram element.
+
+    REVIEW: in "propose" mode (default) this only proposes the removal."""
     actor = get_mcp_actor()
+    diagram = _diagram_of(actor, "threat", diagram_threat_id)
+    if _proposes(diagram):
+        return _propose(actor, diagram, [{"op": "remove_threat", "rationale": rationale,
+                                          "payload": {"diagram_threat_id": diagram_threat_id}}])
     _call(
         diagram_threats_router.delete_diagram_threat,
         diagram_threat_id=diagram_threat_id,
@@ -592,9 +714,20 @@ def add_mitigation_to_diagram(
     threat_id: int | None = None,
     status: str = "proposed",
     comments: str | None = None,
+    branch_id: int | None = None,
 ) -> dict:
-    """Attach a mitigation to a diagram element (optionally tied to a specific threat)."""
+    """Attach a mitigation to a diagram element (optionally tied to a specific
+    diagram threat via `threat_id` = the diagram_threat id).
+
+    REVIEW: in "propose" mode (default) this files an `add_mitigation` item on
+    your review branch instead."""
     actor = get_mcp_actor()
+    diagram = _diagram_for_write(actor, diagram_id)
+    if _proposes(diagram):
+        return _propose(actor, diagram, [{"op": "add_mitigation", "rationale": comments, "payload": {
+            "model_id": model_id, "mitigation_id": mitigation_id, "element_id": element_id,
+            "element_type": element_type, "threat_id": threat_id, "status": status, "comments": comments,
+        }}], branch_id)
     payload = DiagramMitigationCreate(
         diagram_id=diagram_id,
         model_id=model_id,
@@ -620,8 +753,15 @@ def update_diagram_mitigation_status(
     status: str | None = None,
     comments: str | None = None,
 ) -> dict:
-    """Update a diagram mitigation's status and/or comments."""
+    """Update a diagram mitigation's status and/or comments.
+
+    REVIEW: in "propose" mode (default) this files an `update_mitigation` item."""
     actor = get_mcp_actor()
+    diagram = _diagram_of(actor, "mitigation", diagram_mitigation_id)
+    if _proposes(diagram):
+        fields = {k: v for k, v in dict(status=status, comments=comments).items() if v is not None}
+        return _propose(actor, diagram, [{"op": "update_mitigation",
+                                          "payload": {"diagram_mitigation_id": diagram_mitigation_id, **fields}}])
     payload = _partial(DiagramMitigationUpdate, status=status, comments=comments)
     updated = _call(
         diagram_mitigations_router.update_diagram_mitigation,
@@ -648,9 +788,15 @@ def create_custom_mitigation(
 
 
 @mcp.tool()
-def remove_mitigation_from_diagram(diagram_mitigation_id: int) -> None:
-    """Remove a mitigation from a diagram element."""
+def remove_mitigation_from_diagram(diagram_mitigation_id: int, rationale: str | None = None) -> dict | None:
+    """Remove a mitigation from a diagram element.
+
+    REVIEW: in "propose" mode (default) this only proposes the removal."""
     actor = get_mcp_actor()
+    diagram = _diagram_of(actor, "mitigation", diagram_mitigation_id)
+    if _proposes(diagram):
+        return _propose(actor, diagram, [{"op": "remove_mitigation", "rationale": rationale,
+                                          "payload": {"diagram_mitigation_id": diagram_mitigation_id}}])
     _call(
         diagram_mitigations_router.delete_diagram_mitigation,
         diagram_mitigation_id=diagram_mitigation_id,
@@ -726,8 +872,34 @@ def apply_component_template(
     threat_ids/mitigation_ids to apply everything the template links for the
     model's framework. Note: threats attached this way don't yet have
     likelihood/impact set, so risk_score/severity are null until a follow-up
-    update_diagram_threat call sets them."""
+    update_diagram_threat call sets them.
+
+    REVIEW: in "propose" mode (default) the template's threats and mitigations
+    are filed as add_threat/add_mitigation items on your review branch."""
     actor = get_mcp_actor()
+    diagram = _diagram_for_write(actor, diagram_id)
+    if _proposes(diagram):
+        from app.models import (
+            ComponentTemplateMitigation, ComponentTemplateThreat, Mitigation as MitORM,
+            Model as ModelORM, Threat as ThreatORM,
+        )
+        model = actor.db.query(ModelORM).filter(ModelORM.id == model_id, ModelORM.diagram_id == diagram_id).first()
+        if model is None:
+            raise ValueError("404: model not found on this diagram")
+        t_ids = {r.threat_id for r in actor.db.query(ComponentTemplateThreat).filter(ComponentTemplateThreat.component_id == template_id)}
+        m_ids = {r.mitigation_id for r in actor.db.query(ComponentTemplateMitigation).filter(ComponentTemplateMitigation.component_id == template_id)}
+        if threat_ids is not None:
+            t_ids &= set(threat_ids)
+        if mitigation_ids is not None:
+            m_ids &= set(mitigation_ids)
+        threats = actor.db.query(ThreatORM).filter(ThreatORM.id.in_(t_ids), ThreatORM.framework_id == model.framework_id).all() if t_ids else []
+        mits = actor.db.query(MitORM).filter(MitORM.id.in_(m_ids), MitORM.framework_id == model.framework_id).all() if m_ids else []
+        base = {"model_id": model_id, "element_id": element_id, "element_type": element_type}
+        items = [{"op": "add_threat", "rationale": f"From component template #{template_id}", "payload": {**base, "threat_id": t.id}} for t in threats]
+        items += [{"op": "add_mitigation", "rationale": f"From component template #{template_id}", "payload": {**base, "mitigation_id": m.id}} for m in mits]
+        if not items:
+            return {"proposed": False, "note": "Template links nothing for this model's framework."}
+        return _propose(actor, diagram, items)
     payload = ApplyTemplateRequest(
         diagram_id=diagram_id,
         model_id=model_id,
@@ -766,3 +938,154 @@ def get_product_security_status(
         current_user=actor.user,
         db=actor.db,
     )
+
+
+# ── Review branches (agent side) ─────────────────────────────────────────────
+
+class MCPChangeItem(BaseModel):
+    """One proposed change. See the `threatatlas://guide/changeset-ops` resource for payload shapes."""
+
+    op: Literal[
+        "upsert_node", "delete_node", "upsert_edge", "delete_edge", "add_model",
+        "add_threat", "update_threat", "remove_threat",
+        "add_mitigation", "update_mitigation", "remove_mitigation",
+    ]
+    payload: dict = Field(description="Op-specific fields, e.g. add_threat: {model_id, threat_id, element_id, element_type, likelihood?, impact?}.")
+    rationale: str | None = Field(default=None, description="Why this change: shown to the human reviewer.")
+    evidence: list[dict] | None = Field(
+        default=None,
+        description='Where in the source this comes from: [{"path": "api/auth.py", "line": 42, "note": "JWT verified here"}].',
+    )
+
+
+@mcp.tool()
+def propose_changes(
+    diagram_id: int,
+    items: list[MCPChangeItem],
+    branch_id: int | None = None,
+    branch_name: str | None = None,
+    summary: str | None = None,
+) -> dict:
+    """File a batch of proposed changes for human review. This is the main write
+    tool for agentic threat modeling and works in every product mode.
+
+    Items go onto `branch_id`, else your newest open branch on this diagram,
+    else a new branch named `branch_name`. Nothing changes on the diagram until
+    a human approves the items and merges the branch in the ThreatAtlas UI.
+
+    Order matters: items merge in the order given. To reference something
+    created earlier in the same branch, use its item id: `model_item_id` (from
+    an add_model item) in add_threat/add_mitigation, and `threat_item_id`
+    (from an add_threat item) in add_mitigation. Call get_branch to see each
+    item's id, status and the reviewer's notes, then revise with new items."""
+    actor = get_mcp_actor()
+    diagram = _diagram_for_write(actor, diagram_id)
+    if branch_id is None and branch_name:
+        cs = changeset_svc.open_changeset(actor.db, diagram, actor.user, branch_name, summary, agent_name=actor.agent_name,
+                                          source_repo_url=diagram.source_repo_url, source_commit=diagram.latest_commit)
+        branch_id = cs.id
+    return _propose(actor, diagram, [i.model_dump(mode="json") for i in items], branch_id)
+
+
+@mcp.tool()
+def list_branches(diagram_id: int, status: Literal["open", "merged", "closed"] | None = None) -> list[dict]:
+    """List review branches on a diagram with per-status item counts
+    (pending/approved/rejected/applied/failed)."""
+    from app.models import ChangeSet
+    from app.routers.diagram_versions import check_diagram_access
+
+    actor = get_mcp_actor()
+    _call(check_diagram_access, diagram_id, actor.user, actor.db)
+    q = actor.db.query(ChangeSet).filter(ChangeSet.diagram_id == diagram_id)
+    if status:
+        q = q.filter(ChangeSet.status == status)
+    return [changeset_svc.serialize(cs, with_items=False) for cs in q.order_by(ChangeSet.id.desc()).all()]
+
+
+@mcp.tool()
+def get_branch(diagram_id: int, branch_id: int) -> dict:
+    """Get a review branch with every item's status, the reviewer's note on it,
+    and any conflicts with changes made on the main diagram since the branch
+    was opened. Use this to learn what the human approved or rejected and why."""
+    from app.models import ChangeSet
+    from app.routers.diagram_versions import check_diagram_access
+
+    actor = get_mcp_actor()
+    _call(check_diagram_access, diagram_id, actor.user, actor.db)
+    cs = actor.db.query(ChangeSet).filter(ChangeSet.id == branch_id, ChangeSet.diagram_id == diagram_id).first()
+    if cs is None:
+        raise ValueError("404: branch not found")
+    return changeset_svc.serialize(cs)
+
+
+@mcp.tool()
+def withdraw_proposals(diagram_id: int, branch_id: int, item_ids: list[int] | None = None) -> dict:
+    """Withdraw your own pending items (all of them when item_ids is omitted),
+    or close the whole branch when it has nothing left. Cannot touch items a
+    human already reviewed."""
+    from app.models import ChangeSet
+
+    actor = get_mcp_actor()
+    _diagram_for_write(actor, diagram_id)
+    cs = actor.db.query(ChangeSet).filter(ChangeSet.id == branch_id, ChangeSet.diagram_id == diagram_id).first()
+    if cs is None or cs.status != "open":
+        raise ValueError("404: no open branch with that id")
+    if cs.author_id != actor.user.id:
+        raise ValueError("403: you can only withdraw your own proposals")
+    removed = 0
+    for item in list(cs.items):
+        if item.status == "pending" and (item_ids is None or item.id in item_ids):
+            actor.db.delete(item)
+            removed += 1
+    actor.db.flush()
+    actor.db.refresh(cs)
+    if not cs.items:
+        changeset_svc.close(actor.db, cs, actor.user)
+    actor.db.commit()
+    publish(diagram_id, {"type": "changeset_updated", "changeset_id": cs.id})
+    return {"withdrawn": removed, "branch_status": cs.status}
+
+
+@mcp.tool()
+def list_diagram_versions(diagram_id: int) -> list[dict]:
+    """List a diagram's saved versions (newest first): number, comment and time.
+    Every merged review branch creates one."""
+    from app.routers import diagram_versions as dv_router
+
+    actor = get_mcp_actor()
+    rows = _call(dv_router.list_versions, diagram_id=diagram_id, current_user=actor.user, db=actor.db)
+    return [r.model_dump(mode="json") if hasattr(r, "model_dump") else r for r in rows]
+
+
+@mcp.tool()
+def link_source(
+    diagram_id: int,
+    repo_url: str,
+    commit_sha: str,
+    ref: str | None = None,
+) -> dict:
+    """Record which repository and commit this diagram models. Call it when you
+    start modeling a repo, and again (with the new HEAD) when you come back
+    later. The UI then shows how far behind the reviewed model is.
+
+    The first call sets the baseline; later calls only update the latest
+    commit seen, and the baseline moves when a human merges your branch."""
+    actor = get_mcp_actor()
+    diagram = _diagram_for_write(actor, diagram_id)
+    repo_url = repo_url.strip()[:500]
+    if not repo_url.startswith(("https://", "http://", "git@", "ssh://")):
+        raise ValueError("repo_url must be an https, ssh or git@ URL")
+    commit_sha = commit_sha.strip()[:100]
+    if diagram.source_repo_url != repo_url or not diagram.source_commit:
+        diagram.source_repo_url, diagram.source_commit = repo_url, commit_sha
+    diagram.source_ref = (ref or diagram.source_ref or "")[:200] or None
+    diagram.latest_commit = commit_sha
+    actor.db.commit()
+    return {
+        "diagram_id": diagram.id,
+        "source_repo_url": diagram.source_repo_url,
+        "source_ref": diagram.source_ref,
+        "source_commit": diagram.source_commit,
+        "latest_commit": diagram.latest_commit,
+        "stale": diagram.source_commit != diagram.latest_commit,
+    }
