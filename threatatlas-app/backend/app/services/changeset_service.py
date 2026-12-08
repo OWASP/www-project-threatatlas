@@ -300,6 +300,11 @@ def merge(db: Session, cs: ChangeSet, user: User, resolutions: dict[str, str] | 
                 if eid in open_conflicts and resolutions.get(eid) == "main":
                     item.status, item.review_note = "rejected", (item.review_note or "") + " [kept main on merge]"
                     continue
+                if item.op == "upsert_edge":
+                    ids = {n.get("id") for n in data["nodes"]}
+                    missing = [k for k in ("source", "target") if p["edge"][k] not in ids]
+                    if missing:
+                        raise ChangeSetError(f"edge {p['edge']['id']} points at a node that is not on the diagram ({', '.join(p['edge'][k] for k in missing)})")
                 apply_graph_op(data, item.op, p)
                 result_id = None
             elif item.op == "add_model":

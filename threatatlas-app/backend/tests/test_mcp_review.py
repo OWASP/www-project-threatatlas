@@ -175,3 +175,20 @@ def test_api_token_cannot_review(client: TestClient, db: Session, admin_user, ad
     r = client.post(f"/api/diagrams/{diagram.id}/changesets/{out['branch_id']}/review",
                     headers={"Authorization": f"Bearer {token}"}, json={"decision": "approved"})
     assert r.status_code == 403
+
+
+def test_edge_to_rejected_node_fails_instead_of_dangling(client: TestClient, db: Session, admin_user, admin_headers):
+    _, diagram, _, _ = _setup(db, admin_user)
+    out = tool_value(call_tool(client, admin_headers, "propose_changes", {"diagram_id": diagram.id, "items": [
+        {"op": "upsert_node", "payload": {"node": _node("a", "API")}},
+        {"op": "upsert_node", "payload": {"node": _node("b", "DB", 300)}},
+        {"op": "upsert_edge", "payload": {"edge": _edge("e1", "a", "b")}},
+    ]}))
+    a, b, e = out["item_ids"]
+    base = f"/api/diagrams/{diagram.id}/changesets/{out['branch_id']}"
+    client.post(f"{base}/review", headers=admin_headers, json={"item_ids": [b], "decision": "rejected"})
+    client.post(f"{base}/review", headers=admin_headers, json={"item_ids": [a, e], "decision": "approved"})
+    r = client.post(f"{base}/merge", headers=admin_headers, json={})
+    assert r.json()["applied"] == 1 and r.json()["failed"] == 1
+    db.expire_all()
+    assert diagram.diagram_data["edges"] == []
