@@ -18,10 +18,35 @@ from sqlalchemy.orm import Session
 from app.models import User
 
 
+READ, PROPOSE, WRITE = "mcp:read", "mcp:propose", "mcp:write"
+ALL_SCOPES = [READ, PROPOSE, WRITE]
+# Granted when a client asks for nothing specific: agents can read and
+# propose, but writing directly needs an explicit grant on the consent screen.
+DEFAULT_SCOPES = [READ, PROPOSE]
+LEGACY_SCOPE = "mcp"  # tokens issued before scopes existed: full access
+
+
+def effective_scopes(scopes: list[str] | None) -> set[str]:
+    granted = set(scopes or [])
+    if LEGACY_SCOPE in granted:
+        granted |= set(ALL_SCOPES)
+    if PROPOSE in granted or WRITE in granted:
+        granted.add(READ)
+    return granted
+
+
 class McpActor(NamedTuple):
     user: User
     db: Session
     client_id: str | None = None
+    scopes: frozenset[str] = frozenset(ALL_SCOPES)
+
+    def require(self, scope: str) -> None:
+        if scope not in self.scopes:
+            raise ValueError(
+                f"403: this connection lacks the {scope} permission. "
+                f"Reconnect the MCP client and grant it on the ThreatAtlas consent screen."
+            )
 
     @property
     def agent_name(self) -> str:
@@ -60,8 +85,9 @@ def get_mcp_db_session() -> Session:
     return _db.get()
 
 
-def get_mcp_actor() -> McpActor:
-    """Return the (user, db) for the in-flight, already-authenticated MCP call.
+def get_mcp_actor(scope: str = READ) -> McpActor:
+    """Return the (user, db) for the in-flight, already-authenticated MCP call,
+    after checking the token carries `scope`.
 
     Raises LookupError if called outside an authenticated MCP request, or if
     the access token's subject no longer maps to an active user — both would
@@ -75,4 +101,8 @@ def get_mcp_actor() -> McpActor:
     user = db.query(User).filter(User.id == int(access_token.subject)).first()
     if user is None or not user.is_active:
         raise LookupError("MCP access token subject does not map to an active user")
-    return McpActor(user=user, db=db, client_id=access_token.client_id)
+    actor = McpActor(
+        user=user, db=db, client_id=access_token.client_id, scopes=frozenset(effective_scopes(access_token.scopes))
+    )
+    actor.require(scope)
+    return actor

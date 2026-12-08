@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import hashlib
 import secrets
 from datetime import datetime, timezone
@@ -30,8 +32,14 @@ def _hash(raw: str) -> str:
 
 # ── Schemas ───────────────────────────────────────────────────────────────────
 
+McpScope = Literal["mcp:read", "mcp:propose", "mcp:write"]
+
+
 class ApiTokenCreate(BaseModel):
     name: str
+    # MCP permissions. Default: read + propose, so a token handed to an agent
+    # can never change a diagram without human review.
+    mcp_scopes: list[McpScope] = ["mcp:read", "mcp:propose"]
 
 
 class ApiTokenRead(BaseModel):
@@ -41,6 +49,7 @@ class ApiTokenRead(BaseModel):
     last_used_at: datetime | None = None
     expires_at: datetime | None = None
     created_at: datetime
+    mcp_scopes: list[str] | None = None
 
     class Config:
         from_attributes = True
@@ -85,6 +94,7 @@ def create_token(
         token_hash=_hash(raw),
         prefix=prefix,
         user_id=current_user.id,
+        mcp_scopes=sorted(set(payload.mcp_scopes) | {"mcp:read"}),
     )
     db.add(row)
     db.commit()
@@ -96,6 +106,7 @@ def create_token(
         last_used_at=row.last_used_at,
         expires_at=row.expires_at,
         created_at=row.created_at,
+        mcp_scopes=row.mcp_scopes,
         token=raw,
     )
 

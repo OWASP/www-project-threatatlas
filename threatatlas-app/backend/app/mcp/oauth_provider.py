@@ -201,6 +201,8 @@ class ThreatAtlasOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCod
         row = db.query(McpRefreshToken).filter(McpRefreshToken.token_hash == _hash_token(refresh_token.token)).first()
         if row is None or row.revoked:
             raise TokenError(error="invalid_grant", error_description="refresh token no longer valid")
+        # A refresh may narrow the grant, never widen it.
+        scopes = [sc for sc in (scopes or row.scopes) if sc in set(row.scopes)] or list(row.scopes)
         # Rotate: revoke the used refresh token, mint a fresh pair.
         row.revoked = True
 
@@ -258,10 +260,16 @@ class ThreatAtlasOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCod
             return None
         if user is None:
             return None
+        scopes = ["mcp"]  # a signed-in browser session (JWT) acts as the user
+        if token.startswith("ta_"):
+            from app.models.api_token import ApiToken
+
+            api_row = db.query(ApiToken).filter(ApiToken.token_hash == _hash_token(token)).first()
+            scopes = list(api_row.mcp_scopes or ["mcp"]) if api_row else []
         return AccessToken(
             token=token,
             client_id=LEGACY_CLIENT_ID,
-            scopes=["mcp"],
+            scopes=scopes,
             expires_at=None,
             subject=str(user.id),
         )

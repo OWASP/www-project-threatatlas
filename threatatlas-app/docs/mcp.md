@@ -30,10 +30,30 @@ anything. They are filed as items on a *review branch* for that diagram:
 4. The agent calls `get_branch` to read the decisions and review notes, then
    revises with new items.
 
+The built-in AI assistant follows the same rule: in review mode, **Approve** and
+**Approve all** in the chat file its suggestions on a branch named
+"AI assistant (chat #N)" instead of changing the diagram.
+
 No MCP tool approves or merges, and the REST review endpoints refuse `ta_` API
 tokens, so an agent can never land its own work. Product owners or admins can
 switch a product to `direct` mode (product settings → *AI agent writes*) to
 let agents write immediately, as in earlier versions.
+
+## Permissions (scopes)
+
+Each MCP connection carries one or more permissions:
+
+| Scope | Allows |
+|---|---|
+| `mcp:read` | Every read tool. Always granted. |
+| `mcp:propose` | `propose_changes`, `withdraw_proposals`, `link_source`, and the write tools when they file proposals (review mode) |
+| `mcp:write` | Direct changes: create/delete products and diagrams, create models and custom catalog entries, and the write tools on products set to direct writes |
+
+- **OAuth clients** choose on the consent screen. Read and propose are ticked; direct writes must be ticked on purpose.
+- **API tokens** default to read + propose. Tick "Allow direct MCP writes" when creating one to add `mcp:write`.
+- **Tokens from before scopes existed** (scope `mcp`, older API tokens, a browser session JWT) keep full access.
+
+A tool call without the permission it needs fails with a `403` naming the missing scope.
 
 ---
 

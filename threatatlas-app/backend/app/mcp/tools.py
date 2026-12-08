@@ -12,7 +12,7 @@ from typing import Any, Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.mcp.context import get_mcp_actor
+from app.mcp.context import PROPOSE, READ, WRITE, get_mcp_actor
 from app.mcp.server import mcp
 from app.services import changeset_service as changeset_svc
 from app.services.collab_events import publish
@@ -179,8 +179,13 @@ def _diagram_for_write(actor, diagram_id: int):
     return _call(check_diagram_edit, diagram_id, actor.user, actor.db)
 
 
-def _proposes(diagram) -> bool:
-    return (diagram.product.agent_write_mode or "propose") != "direct"
+def _proposes(diagram, actor=None) -> bool:
+    """True when this write should become a proposal. A direct write also needs mcp:write."""
+    if (diagram.product.agent_write_mode or "propose") != "direct":
+        return True
+    if actor is not None:
+        actor.require(WRITE)
+    return False
 
 
 def _open_branch(actor, diagram, branch_id: int | None = None, branch_name: str | None = None):
@@ -236,7 +241,7 @@ def _graph_diff_items(old: dict | None, new: dict) -> list[dict]:
 @mcp.tool()
 def list_products() -> list[dict]:
     """List products visible to the authenticated user."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     products = _call(products_router.list_products, current_user=actor.user, db=actor.db)
     return _dump_list(Product, products)
 
@@ -244,7 +249,7 @@ def list_products() -> list[dict]:
 @mcp.tool()
 def get_product(product_id: int) -> dict:
     """Get a single product by ID."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     product = _call(products_router.get_product, product_id=product_id, current_user=actor.user, db=actor.db)
     return _dump(Product, product)
 
@@ -268,7 +273,7 @@ def create_product(
     """Create a new product to hold diagrams and threat models.
 
     `status` is one of design/development/testing/deployment/production."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(WRITE)
     payload = ProductCreate(
         name=name,
         description=description,
@@ -306,7 +311,7 @@ def update_product(
     contributors: str | None = None,
 ) -> dict:
     """Update a product's metadata. Only the fields you pass are changed."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(WRITE)
     payload = _partial(
         ProductUpdate,
         name=name,
@@ -337,14 +342,14 @@ def update_product(
 def delete_product(product_id: int) -> None:
     """Delete a product. Only the product owner or an admin can do this —
     collaborators cannot, even with owner-level collaborator access."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(WRITE)
     _call(products_router.delete_product, product_id=product_id, current_user=actor.user, db=actor.db)
 
 
 @mcp.tool()
 def list_diagrams(product_id: int | None = None) -> list[dict]:
     """List diagrams, optionally filtered by product_id."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     diagrams = _call(
         diagrams_router.list_diagrams,
         current_user=actor.user,
@@ -357,7 +362,7 @@ def list_diagrams(product_id: int | None = None) -> list[dict]:
 @mcp.tool()
 def get_diagram(diagram_id: int) -> dict:
     """Get a single diagram by ID, including its full diagram_data (nodes/edges)."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     diagram = _call(
         diagrams_router.get_diagram,
         diagram_id=diagram_id,
@@ -382,7 +387,7 @@ def create_diagram(
     `sourceHandle` and `targetHandle`; choose opposing sides based on node
     positions and distribute connections to keep the diagram readable. Pass
     the graph now or fill it in later via update_diagram."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(WRITE)
     payload = DiagramCreate(
         product_id=product_id,
         name=name,
@@ -417,14 +422,16 @@ def update_diagram(
     relative node positions and spread connections across suitable ports.
     Passing `version_comment` snapshots a version even if auto-versioning is
     off."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(PROPOSE)
     diagram = _diagram_for_write(actor, diagram_id)
-    if diagram_data is not None and _proposes(diagram):
+    if diagram_data is not None and _proposes(diagram, actor):
         new = diagram_data.model_dump(mode="json", by_alias=True)
         items = _graph_diff_items(diagram.diagram_data, new)
         if not items:
             return {"proposed": False, "note": "No graph changes compared to the current diagram."}
         return _propose(actor, diagram, items, branch_id)
+    # Name/description edits (and graph edits in direct mode) apply immediately.
+    actor.require(WRITE)
     payload = _partial(
         DiagramUpdate,
         name=name,
@@ -445,14 +452,14 @@ def update_diagram(
 @mcp.tool()
 def delete_diagram(diagram_id: int) -> None:
     """Delete a diagram."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(WRITE)
     _call(diagrams_router.delete_diagram, diagram_id=diagram_id, current_user=actor.user, db=actor.db)
 
 
 @mcp.tool()
 def list_diagram_threats(diagram_id: int) -> list[dict]:
     """List threats identified on a diagram."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     threats = _call(
         diagram_threats_router.list_diagram_threats,
         diagram_id=diagram_id,
@@ -465,7 +472,7 @@ def list_diagram_threats(diagram_id: int) -> list[dict]:
 @mcp.tool()
 def list_diagram_mitigations(diagram_id: int) -> list[dict]:
     """List mitigations attached to a diagram."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     mitigations = _call(
         diagram_mitigations_router.list_diagram_mitigations,
         diagram_id=diagram_id,
@@ -478,7 +485,7 @@ def list_diagram_mitigations(diagram_id: int) -> list[dict]:
 @mcp.tool()
 def search_threatatlas(q: str) -> dict:
     """Search across products, diagrams, threats, and mitigations by name."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     return _call(
         search_router.global_search,
         q=q,
@@ -491,7 +498,7 @@ def search_threatatlas(q: str) -> dict:
 @mcp.tool()
 def list_frameworks() -> list[dict]:
     """List threat-modeling frameworks (e.g. STRIDE, LINDDUN) available to the user."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     frameworks = _call(frameworks_router.list_frameworks, current_user=actor.user, db=actor.db)
     return _dump_list(Framework, frameworks)
 
@@ -499,7 +506,7 @@ def list_frameworks() -> list[dict]:
 @mcp.tool()
 def create_custom_framework(name: str, description: str | None = None) -> dict:
     """Create a private threat-modeling framework for the authenticated user."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(WRITE)
     payload = FrameworkCreate(name=name, description=description)
     created = _call(
         frameworks_router.create_framework,
@@ -513,7 +520,7 @@ def create_custom_framework(name: str, description: str | None = None) -> dict:
 @mcp.tool()
 def list_diagram_models(diagram_id: int) -> list[dict]:
     """List the threat-modeling models (framework instances) attached to a diagram."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     models = _call(
         models_router.list_diagram_models,
         diagram_id=diagram_id,
@@ -535,7 +542,7 @@ def create_diagram_model(
     Required before identifying threats or mitigations on a diagram: threats
     and mitigations attach to a model_id, and the model determines which
     framework's threat/mitigation catalog is valid for that diagram."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(WRITE)
     payload = ModelCreate(
         diagram_id=diagram_id,
         framework_id=framework_id,
@@ -549,7 +556,7 @@ def create_diagram_model(
 @mcp.tool()
 def list_knowledge_base_mitigations(framework_id: int | None = None) -> list[dict]:
     """List mitigations in the knowledge base, optionally filtered by framework_id."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     mitigations = _call(
         mitigations_router.list_mitigations,
         framework_id=framework_id,
@@ -562,7 +569,7 @@ def list_knowledge_base_mitigations(framework_id: int | None = None) -> list[dic
 @mcp.tool()
 def list_threats(framework_id: int | None = None, is_custom: bool | None = None) -> list[dict]:
     """List threats in the knowledge base, optionally filtered by framework_id/is_custom."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     threats = _call(
         threats_router.list_threats,
         framework_id=framework_id,
@@ -581,7 +588,7 @@ def create_custom_threat(
     category: str | None = None,
 ) -> dict:
     """Create a custom threat in a framework's catalog, for when nothing in the knowledge base fits."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(WRITE)
     payload = ThreatCreate(framework_id=framework_id, name=name, description=description, category=category)
     created = _call(threats_router.create_threat, threat=payload, current_user=actor.user, db=actor.db)
     return _dump(Threat, created)
@@ -608,9 +615,9 @@ def identify_threat_on_diagram(
 
     `likelihood` and `impact` (1-5 each) drive automatic risk scoring — the
     response's `risk_score`/`severity` are computed server-side from them."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(PROPOSE)
     diagram = _diagram_for_write(actor, diagram_id)
-    if _proposes(diagram):
+    if _proposes(diagram, actor):
         return _propose(actor, diagram, [{"op": "add_threat", "rationale": comments, "payload": {
             "model_id": model_id, "threat_id": threat_id, "element_id": element_id, "element_type": element_type,
             "likelihood": likelihood, "impact": impact, "comments": comments,
@@ -656,9 +663,9 @@ def update_diagram_threat(
     Residual risk is a separate manual reassessment after controls are in place;
     mitigation statuses do not alter either score. Acceptance/approval fields
     remain reserved for human approvers."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(PROPOSE)
     diagram = _diagram_of(actor, "threat", diagram_threat_id)
-    if _proposes(diagram):
+    if _proposes(diagram, actor):
         fields = {k: v for k, v in dict(
             status=status, comments=comments, likelihood=likelihood, impact=impact,
             residual_likelihood=residual_likelihood, residual_impact=residual_impact,
@@ -691,9 +698,9 @@ def delete_diagram_threat(diagram_threat_id: int, rationale: str | None = None) 
     """Remove a threat from a diagram element.
 
     REVIEW: in "propose" mode (default) this only proposes the removal."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(PROPOSE)
     diagram = _diagram_of(actor, "threat", diagram_threat_id)
-    if _proposes(diagram):
+    if _proposes(diagram, actor):
         return _propose(actor, diagram, [{"op": "remove_threat", "rationale": rationale,
                                           "payload": {"diagram_threat_id": diagram_threat_id}}])
     _call(
@@ -721,9 +728,9 @@ def add_mitigation_to_diagram(
 
     REVIEW: in "propose" mode (default) this files an `add_mitigation` item on
     your review branch instead."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(PROPOSE)
     diagram = _diagram_for_write(actor, diagram_id)
-    if _proposes(diagram):
+    if _proposes(diagram, actor):
         return _propose(actor, diagram, [{"op": "add_mitigation", "rationale": comments, "payload": {
             "model_id": model_id, "mitigation_id": mitigation_id, "element_id": element_id,
             "element_type": element_type, "threat_id": threat_id, "status": status, "comments": comments,
@@ -756,9 +763,9 @@ def update_diagram_mitigation_status(
     """Update a diagram mitigation's status and/or comments.
 
     REVIEW: in "propose" mode (default) this files an `update_mitigation` item."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(PROPOSE)
     diagram = _diagram_of(actor, "mitigation", diagram_mitigation_id)
-    if _proposes(diagram):
+    if _proposes(diagram, actor):
         fields = {k: v for k, v in dict(status=status, comments=comments).items() if v is not None}
         return _propose(actor, diagram, [{"op": "update_mitigation",
                                           "payload": {"diagram_mitigation_id": diagram_mitigation_id, **fields}}])
@@ -781,7 +788,7 @@ def create_custom_mitigation(
     category: str | None = None,
 ) -> dict:
     """Create a custom mitigation in a framework's catalog, for when nothing in the knowledge base fits."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(WRITE)
     payload = MitigationCreate(framework_id=framework_id, name=name, description=description, category=category)
     created = _call(mitigations_router.create_mitigation, mitigation=payload, current_user=actor.user, db=actor.db)
     return _dump(Mitigation, created)
@@ -792,9 +799,9 @@ def remove_mitigation_from_diagram(diagram_mitigation_id: int, rationale: str | 
     """Remove a mitigation from a diagram element.
 
     REVIEW: in "propose" mode (default) this only proposes the removal."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(PROPOSE)
     diagram = _diagram_of(actor, "mitigation", diagram_mitigation_id)
-    if _proposes(diagram):
+    if _proposes(diagram, actor):
         return _propose(actor, diagram, [{"op": "remove_mitigation", "rationale": rationale,
                                           "payload": {"diagram_mitigation_id": diagram_mitigation_id}}])
     _call(
@@ -811,7 +818,7 @@ def list_component_templates(framework_id: int | None = None) -> list[dict]:
     store, trust boundary, ...) grouped by category, each pre-linked to
     knowledge-base threats/mitigations. Use apply_component_template to draw
     and identify threats/mitigations for one in a single step."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     grouped = _call(
         component_templates_router.list_component_templates,
         framework_id=framework_id,
@@ -834,7 +841,7 @@ def create_component_template(
 ) -> dict:
     """Create an admin-managed custom component template and optionally link
     knowledge-base threats and mitigations. Requires an administrator token."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(WRITE)
     payload = ComponentTemplateCreate(
         name=name,
         slug=slug,
@@ -876,9 +883,9 @@ def apply_component_template(
 
     REVIEW: in "propose" mode (default) the template's threats and mitigations
     are filed as add_threat/add_mitigation items on your review branch."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(PROPOSE)
     diagram = _diagram_for_write(actor, diagram_id)
-    if _proposes(diagram):
+    if _proposes(diagram, actor):
         from app.models import (
             ComponentTemplateMitigation, ComponentTemplateThreat, Mitigation as MitORM,
             Model as ModelORM, Threat as ThreatORM,
@@ -928,7 +935,7 @@ def get_product_security_status(
     """Measure a product's overall risk posture: severity breakdown and
     mitigation ratio across all its diagrams' threats, plus a pass/fail verdict
     against the given thresholds — the same check used to gate CI pipelines."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     return _call(
         product_downloads_router.security_status,
         product_id=product_id,
@@ -978,7 +985,7 @@ def propose_changes(
     an add_model item) in add_threat/add_mitigation, and `threat_item_id`
     (from an add_threat item) in add_mitigation. Call get_branch to see each
     item's id, status and the reviewer's notes, then revise with new items."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(PROPOSE)
     diagram = _diagram_for_write(actor, diagram_id)
     if branch_id is None and branch_name:
         cs = changeset_svc.open_changeset(actor.db, diagram, actor.user, branch_name, summary, agent_name=actor.agent_name,
@@ -994,7 +1001,7 @@ def list_branches(diagram_id: int, status: Literal["open", "merged", "closed"] |
     from app.models import ChangeSet
     from app.routers.diagram_versions import check_diagram_access
 
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     _call(check_diagram_access, diagram_id, actor.user, actor.db)
     q = actor.db.query(ChangeSet).filter(ChangeSet.diagram_id == diagram_id)
     if status:
@@ -1010,7 +1017,7 @@ def get_branch(diagram_id: int, branch_id: int) -> dict:
     from app.models import ChangeSet
     from app.routers.diagram_versions import check_diagram_access
 
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     _call(check_diagram_access, diagram_id, actor.user, actor.db)
     cs = actor.db.query(ChangeSet).filter(ChangeSet.id == branch_id, ChangeSet.diagram_id == diagram_id).first()
     if cs is None:
@@ -1025,7 +1032,7 @@ def withdraw_proposals(diagram_id: int, branch_id: int, item_ids: list[int] | No
     human already reviewed."""
     from app.models import ChangeSet
 
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(PROPOSE)
     _diagram_for_write(actor, diagram_id)
     cs = actor.db.query(ChangeSet).filter(ChangeSet.id == branch_id, ChangeSet.diagram_id == diagram_id).first()
     if cs is None or cs.status != "open":
@@ -1052,7 +1059,7 @@ def list_diagram_versions(diagram_id: int) -> list[dict]:
     Every merged review branch creates one."""
     from app.routers import diagram_versions as dv_router
 
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(READ)
     rows = _call(dv_router.list_versions, diagram_id=diagram_id, current_user=actor.user, db=actor.db)
     return [r.model_dump(mode="json") if hasattr(r, "model_dump") else r for r in rows]
 
@@ -1070,7 +1077,7 @@ def link_source(
 
     The first call sets the baseline; later calls only update the latest
     commit seen, and the baseline moves when a human merges your branch."""
-    actor = get_mcp_actor()
+    actor = get_mcp_actor(PROPOSE)
     diagram = _diagram_for_write(actor, diagram_id)
     repo_url = repo_url.strip()[:500]
     if not repo_url.startswith(("https://", "http://", "git@", "ssh://")):

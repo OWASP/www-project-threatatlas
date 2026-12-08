@@ -16,6 +16,8 @@ Built:
 - **Built-in assistant**: temperature and max_tokens are now applied, prompt-injection guard,
   current model ids.
 - **Review UI**: Review panel, canvas preview, source badge and the write-mode setting.
+- **Built-in assistant** proposals are filed on a review branch in review mode (`status: filed` on the chat card).
+- **MCP scopes** `mcp:read` / `mcp:propose` / `mcp:write`, chosen on the OAuth consent screen and per API token.
 - **AGENTS.md** and the `skills/threatatlas-threat-model` skill.
 
 Design choices that differ from the phases below:
@@ -25,9 +27,6 @@ Design choices that differ from the phases below:
 - Items are reviewed one at a time, and conflicts are resolved per element (keep main or take the branch).
 
 Not built yet:
-- Moving the built-in assistant's `AIMessage.proposals` onto changesets (it has its own approve
-  flow today).
-- Separate MCP OAuth scopes (`mcp:read`, `mcp:propose`).
 - Redis fan-out for live events across several backend workers.
 
 ## Where we were

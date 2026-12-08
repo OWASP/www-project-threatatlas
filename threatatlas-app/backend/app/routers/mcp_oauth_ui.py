@@ -266,8 +266,43 @@ def _login_page(req: str, error: str | None = None) -> str:
     return _shell("ThreatAtlas — Sign in", body)
 
 
-def _consent_page(req: str, client: McpOAuthClient | None, user: User) -> str:
+_SCOPE_CHOICES = (
+    ("mcp:read", "Read products, diagrams, threats and review branches", True, True),
+    ("mcp:propose", "Propose changes for human review (recommended)", True, False),
+    ("mcp:write", "Change diagrams directly, create and delete (only applies to products set to direct writes)", False, False),
+)
+
+
+def _requested(pending_scopes: list[str] | None) -> set[str]:
+    """What the client may get: what it asked for, with the legacy "mcp" (or nothing) meaning everything."""
+    from app.mcp.context import ALL_SCOPES, LEGACY_SCOPE
+
+    asked = set(pending_scopes or [])
+    if not asked or LEGACY_SCOPE in asked:
+        return set(ALL_SCOPES)
+    return asked & set(ALL_SCOPES)
+
+
+def _scope_fields(allowed: set[str]) -> str:
+    rows = []
+    for scope, label, checked, locked in _SCOPE_CHOICES:
+        if scope not in allowed:
+            continue
+        attrs = (" checked" if checked else "") + (" disabled" if locked else "")
+        hidden = f'<input type="hidden" name="scope" value="{scope}" />' if locked else ""
+        rows.append(
+            f'<label class="scope-row" style="display:flex;gap:.5rem;align-items:flex-start;margin:.4rem 0;font-size:.9rem">'
+            f'<input type="checkbox" name="scope" value="{scope}"{attrs} />{hidden}'
+            f'<span><code>{scope}</code><br/><span style="opacity:.75">{html.escape(label)}</span></span></label>'
+        )
+    return '<fieldset style="border:0;padding:0;margin:0 0 1rem"><legend style="font-weight:600;margin-bottom:.25rem">Allow it to</legend>' + "".join(rows) + "</fieldset>"
+
+
+def _consent_page(req: str, client: McpOAuthClient | None, user: User, allowed: set[str] | None = None) -> str:
+    from app.mcp.context import ALL_SCOPES
+
     req_attr = html.escape(req, quote=True)
+    scope_html = _scope_fields(allowed if allowed is not None else set(ALL_SCOPES))
     client_label = html.escape((client.client_name or client.client_id) if client else "An application")
     user_email = html.escape(user.email)
     body = f"""
@@ -280,6 +315,7 @@ def _consent_page(req: str, client: McpOAuthClient | None, user: User) -> str:
     <div class="card-content">
       <form method="post" action="/oauth/consent">
         <input type="hidden" name="req" value="{req_attr}" />
+        {scope_html}
         <div class="btn-row">
           <button type="submit" name="action" value="deny" class="btn btn-outline">Deny</button>
           <button type="submit" name="action" value="approve" class="btn btn-primary">Approve</button>
@@ -301,7 +337,7 @@ def oauth_login_form(req: str, request: Request, db: Session = Depends(get_db)):
         user = db.query(User).filter(User.id == user_id, User.is_active.is_(True)).first()
         if user is not None:
             client = db.query(McpOAuthClient).filter(McpOAuthClient.client_id == pending.client_id).first()
-            return HTMLResponse(_consent_page(req, client, user))
+            return HTMLResponse(_consent_page(req, client, user, _requested(pending.scopes)))
 
     return HTMLResponse(_login_page(req))
 
@@ -324,7 +360,7 @@ async def oauth_login_submit(request: Request, db: Session = Depends(get_db)):
     request.session["user_id"] = user.id
 
     client = db.query(McpOAuthClient).filter(McpOAuthClient.client_id == pending.client_id).first()
-    return HTMLResponse(_consent_page(req, client, user))
+    return HTMLResponse(_consent_page(req, client, user, _requested(pending.scopes)))
 
 
 @router.post("/oauth/consent")
@@ -352,6 +388,9 @@ async def oauth_consent(request: Request, db: Session = Depends(get_db)):
             construct_redirect_uri(redirect_uri, error="access_denied", state=state), status_code=302
         )
 
+    from app.mcp.context import READ
+
+    granted = sorted((set(form.getlist("scope")) | {READ}) & _requested(pending.scopes))
     code = secrets.token_urlsafe(32)
     db.add(
         McpAuthorizationCode(
@@ -360,7 +399,7 @@ async def oauth_consent(request: Request, db: Session = Depends(get_db)):
             subject=str(user.id),
             redirect_uri=redirect_uri,
             redirect_uri_provided_explicitly=pending.redirect_uri_provided_explicitly,
-            scopes=pending.scopes,
+            scopes=granted,
             code_challenge=pending.code_challenge,
             resource=pending.resource,
             expires_at=datetime.now(timezone.utc) + AUTH_CODE_TTL,

@@ -169,6 +169,7 @@ function ApiTokensSection() {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
+  const [allowDirect, setAllowDirect] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [revealedVisible, setRevealedVisible] = useState(false);
@@ -187,10 +188,14 @@ function ApiTokensSection() {
     if (!newName.trim()) return;
     setCreating(true);
     try {
-      const r = await apiTokensApi.create({ name: newName.trim() });
+      const r = await apiTokensApi.create({
+        name: newName.trim(),
+        mcp_scopes: ['mcp:read', 'mcp:propose', ...(allowDirect ? ['mcp:write'] : [])],
+      });
       setRevealedToken(r.data.token);
       setRevealedVisible(true);
       setNewName('');
+      setAllowDirect(false);
       setShowCreate(false);
       loadTokens();
     } catch {
@@ -232,7 +237,8 @@ function ApiTokensSection() {
       <CardContent className="space-y-4">
         {/* New token form */}
         {showCreate && (
-          <div className="flex gap-2 items-center p-3 rounded-lg border bg-muted/30">
+          <div className="space-y-2 p-3 rounded-lg border bg-muted/30">
+          <div className="flex gap-2 items-center">
             <Input
               placeholder="Token name (e.g. github-actions-prod)"
               value={newName}
@@ -244,9 +250,17 @@ function ApiTokensSection() {
             <Button size="sm" className="h-8 shrink-0" onClick={handleCreate} disabled={creating || !newName.trim()}>
               {creating ? 'Creating…' : 'Create'}
             </Button>
-            <Button size="sm" variant="ghost" className="h-8 shrink-0" onClick={() => { setShowCreate(false); setNewName(''); }}>
+            <Button size="sm" variant="ghost" className="h-8 shrink-0" onClick={() => { setShowCreate(false); setNewName(''); setAllowDirect(false); }}>
               Cancel
             </Button>
+          </div>
+          <label className="flex items-start gap-2 text-xs text-muted-foreground">
+            <input type="checkbox" className="mt-0.5" checked={allowDirect} onChange={e => setAllowDirect(e.target.checked)} />
+            <span>
+              Allow direct MCP writes (<code>mcp:write</code>). Without it, an agent using this token can read and
+              propose changes for review, but can't change or delete anything itself.
+            </span>
+          </label>
           </div>
         )}
 
@@ -291,6 +305,9 @@ function ApiTokensSection() {
                   <span className="font-medium truncate">{token.name}</span>
                   <span className="ml-2 font-mono text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
                     {token.prefix}…
+                  </span>
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    {!token.mcp_scopes || token.mcp_scopes.includes('mcp:write') ? 'MCP: full access' : 'MCP: read + propose'}
                   </span>
                 </div>
                 <div className="text-xs text-muted-foreground shrink-0 text-right">
