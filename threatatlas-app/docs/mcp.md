@@ -11,6 +11,30 @@ and audit logging as the REST API and web UI, attributed to the token's
 owning user. There is no elevated "AI" role — an assistant can only do what
 the person who authorized it could do by hand in the browser.
 
+## Human review: agents propose, people decide
+
+By default every product is in **review mode** (`agent_write_mode = propose`).
+In that mode MCP writes to diagrams, threats and mitigations do **not** change
+anything. They are filed as items on a *review branch* for that diagram:
+
+1. The agent calls `propose_changes` (or any write tool, e.g. `update_diagram`,
+   `identify_threat_on_diagram`). The result says `proposed: true` and returns
+   the branch and item ids.
+2. People open **Review** on the diagram page. They see each item with the
+   agent's rationale and code evidence, preview the branch on the canvas, and
+   approve, reject (with a note) or leave each item pending.
+3. A person merges the branch. Approved items are applied in order through the
+   normal API, and one diagram version is saved. If someone changed the same
+   element on the diagram after the branch was opened, the merge asks which
+   side to keep.
+4. The agent calls `get_branch` to read the decisions and review notes, then
+   revises with new items.
+
+No MCP tool approves or merges, and the REST review endpoints refuse `ta_` API
+tokens, so an agent can never land its own work. Product owners or admins can
+switch a product to `direct` mode (product settings → *AI agent writes*) to
+let agents write immediately, as in earlier versions.
+
 ---
 
 ## The endpoint
@@ -52,7 +76,8 @@ Authorization: Bearer ta_xxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
 A JWT from a normal logged-in session works the same way. Treat either as a
-long-lived credential — revoke it from the same screen if it's ever
+long-lived credential. API tokens can propose changes but cannot approve or
+merge them — revoke it from the same screen if it's ever
 compromised.
 
 ## Configuring a client
@@ -111,8 +136,29 @@ same routers, RBAC, and audit logging as the REST API and web UI.
 | `list_diagrams(product_id?)` | List diagrams, optionally filtered by product |
 | `get_diagram(diagram_id)` | Get a single diagram, including its full node/edge data |
 | `create_diagram(product_id, name, description?, diagram_data?)` | Create a diagram — pass `diagram_data` (ReactFlow `nodes`/`edges` JSON) to draw it directly |
-| `update_diagram(diagram_id, name?, description?, diagram_data?, version_comment?)` | Redraw a diagram by replacing its full `diagram_data` |
+| `update_diagram(diagram_id, name?, description?, diagram_data?, version_comment?, branch_id?)` | Redraw a diagram by replacing its full `diagram_data`. In review mode the graph change is diffed and filed as node/edge items |
 | `delete_diagram(diagram_id)` | Delete a diagram |
+
+### Review branches
+
+| Tool | Description |
+|---|---|
+| `propose_changes(diagram_id, items, branch_id?, branch_name?, summary?)` | The main write tool for agentic modeling. Files items (`upsert_node`, `delete_node`, `upsert_edge`, `delete_edge`, `add_model`, `add_threat`, `update_threat`, `remove_threat`, `add_mitigation`, `update_mitigation`, `remove_mitigation`), each with an optional `rationale` and `evidence` (`[{path, line, note}]`). Works in every mode |
+| `list_branches(diagram_id, status?)` | List review branches with per-status item counts |
+| `get_branch(diagram_id, branch_id)` | A branch's items, their review status and notes, and any conflicts with the diagram |
+| `withdraw_proposals(diagram_id, branch_id, item_ids?)` | Withdraw your own pending items; closes the branch when it becomes empty |
+| `list_diagram_versions(diagram_id)` | Saved versions of the diagram; each merge creates one |
+| `link_source(diagram_id, repo_url, commit_sha, ref?)` | Record the repo and commit the diagram models. Later calls record the newest commit seen so the UI shows when the model is behind |
+
+Payload shapes are in the `threatatlas://guide/changeset-ops` resource.
+
+### Prompts and resources
+
+| Name | What it gives the agent |
+|---|---|
+| prompt `threat_model_repo(repo, product_name?)` | The step-by-step method: set up, inventory the repo, propose the DFD and wait for review, then threats, then mitigations |
+| resource `threatatlas://guide/workflow` | The same workflow as plain text |
+| resource `threatatlas://guide/changeset-ops` | Payload shape for every review item op |
 
 ### Frameworks & models
 
@@ -132,7 +178,7 @@ same routers, RBAC, and audit logging as the REST API and web UI.
 | `create_custom_threat(framework_id, name, description?, category?)` | Add a custom threat when nothing in the KB fits |
 | `identify_threat_on_diagram(diagram_id, model_id, threat_id, element_id, element_type, likelihood?, impact?, status?, comments?)` | Identify a threat on a diagram element — set `likelihood`/`impact` (1-5) to measure its `risk_score`/`severity` |
 | `update_diagram_threat(diagram_threat_id, status?, comments?, likelihood?, impact?, residual_likelihood?, residual_impact?, residual_comments?)` | Update status/comments, inherent risk, or a separate manual residual-risk assessment |
-| `delete_diagram_threat(diagram_threat_id)` | Remove a threat from a diagram element |
+| `delete_diagram_threat(diagram_threat_id, rationale?)` | Remove a threat from a diagram element (proposed in review mode) |
 
 ### Mitigations
 
@@ -143,7 +189,7 @@ same routers, RBAC, and audit logging as the REST API and web UI.
 | `create_custom_mitigation(framework_id, name, description?, category?)` | Add a custom mitigation when nothing in the KB fits |
 | `add_mitigation_to_diagram(diagram_id, model_id, mitigation_id, element_id, element_type, threat_id?, status?, comments?)` | Attach a mitigation to a diagram element, optionally tied to a threat |
 | `update_diagram_mitigation_status(diagram_mitigation_id, status?, comments?)` | Update a diagram mitigation's status/comments |
-| `remove_mitigation_from_diagram(diagram_mitigation_id)` | Remove a mitigation from a diagram element |
+| `remove_mitigation_from_diagram(diagram_mitigation_id, rationale?)` | Remove a mitigation from a diagram element (proposed in review mode) |
 
 ### Component templates
 

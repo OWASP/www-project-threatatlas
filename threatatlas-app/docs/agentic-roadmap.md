@@ -4,7 +4,33 @@ Goal: a user starts ThreatAtlas, connects their own agent (Claude Code, Codex, C
 "threat model repo X". The agent drafts a DFD, then threats, then mitigations, all as **proposals on a
 branch**. Humans review, comment, approve or reject in the UI. Nothing reaches `main` without a human.
 
-## Where we are today
+## Status (2026-12-08, branch `feat/agentic-review`)
+
+Built:
+- **Review branches** (`changesets` and `changeset_items`) with per-item review, conflict detection
+  against main, merge into one version, and live WebSocket events.
+- **MCP**: writes become proposals by default (`products.agent_write_mode`). New tools:
+  `propose_changes`, `list_branches`, `get_branch`, `withdraw_proposals`, `list_diagram_versions`,
+  `link_source`. Also the `threat_model_repo` prompt and the guide resources.
+- **Repo grounding**: `diagrams.source_*` fields, a staleness check, and per-item `evidence`.
+- **Built-in assistant**: temperature and max_tokens are now applied, prompt-injection guard,
+  current model ids.
+- **Review UI**: Review panel, canvas preview, source badge and the write-mode setting.
+- **AGENTS.md** and the `skills/threatatlas-threat-model` skill.
+
+Design choices that differ from the phases below:
+- A *branch* is a changeset, not a second copy of the diagram. It is a list of items
+  replayed on main at merge time. That gives branching and conflicts without forking
+  threats and mitigations.
+- Items are reviewed one at a time, and conflicts are resolved per element (keep main or take the branch).
+
+Not built yet:
+- Moving the built-in assistant's `AIMessage.proposals` onto changesets (it has its own approve
+  flow today).
+- Separate MCP OAuth scopes (`mcp:read`, `mcp:propose`).
+- Redis fan-out for live events across several backend workers.
+
+## Where we were
 
 | Area | State | Gap |
 |---|---|---|
