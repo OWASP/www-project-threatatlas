@@ -15,6 +15,7 @@ from typing import NamedTuple
 from mcp.server.auth.middleware.auth_context import get_access_token
 from sqlalchemy.orm import Session
 
+from app.auth.dependencies import DEFAULT_PASSWORD_MESSAGE
 from app.models import User
 
 
@@ -101,6 +102,8 @@ def get_mcp_actor(scope: str = READ) -> McpActor:
     user = db.query(User).filter(User.id == int(access_token.subject)).first()
     if user is None or not user.is_active:
         raise LookupError("MCP access token subject does not map to an active user")
+    if user.must_change_password:
+        raise ValueError(f"403: {DEFAULT_PASSWORD_MESSAGE}")
     actor = McpActor(
         user=user, db=db, client_id=access_token.client_id, scopes=frozenset(effective_scopes(access_token.scopes))
     )

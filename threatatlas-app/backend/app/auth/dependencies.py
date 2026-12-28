@@ -84,6 +84,9 @@ def api_token_scopes(raw: str, db: Session) -> set[str] | None:
     return effective_scopes([LEGACY_SCOPE] if row.mcp_scopes is None else row.mcp_scopes)
 
 
+DEFAULT_PASSWORD_MESSAGE = "This account still has the default password. Sign in to ThreatAtlas and change it first."
+_DEFAULT_PASSWORD_PATHS = {"/api/auth/me", "/api/users/me/password"}
+
 # Accounts, credentials and sign-in settings. A token that could write here
 # could give itself (or a new account) more access than it was granted.
 _HUMAN_ONLY_AREAS = {"api-tokens", "users", "groups", "invitations", "scim-tokens", "sso", "ldap"}
@@ -133,6 +136,9 @@ async def get_current_user(
 
     if user is None:
         raise credentials_exception
+
+    if user.must_change_password and request.scope["path"] not in _DEFAULT_PASSWORD_PATHS:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=DEFAULT_PASSWORD_MESSAGE)
 
     scopes = api_token_scopes(credentials.credentials, db)
     user.via_api_token = scopes is not None

@@ -22,6 +22,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from mcp.server.auth.provider import construct_redirect_uri
 from sqlalchemy.orm import Session
 
+from app.auth.dependencies import DEFAULT_PASSWORD_MESSAGE
 from app.auth.password import verify_password
 from app.database import get_db
 from app.models import User
@@ -356,6 +357,9 @@ async def oauth_login_submit(request: Request, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == email).first()
     if user is None or not user.hashed_password or not verify_password(password, user.hashed_password) or not user.is_active:
         return HTMLResponse(_login_page(req, error="Incorrect email or password"), status_code=401)
+
+    if user.must_change_password:
+        return HTMLResponse(_login_page(req, error=DEFAULT_PASSWORD_MESSAGE), status_code=403)
 
     request.session["user_id"] = user.id
 

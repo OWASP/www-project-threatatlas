@@ -8,15 +8,15 @@ by any API endpoint; callers use mask_api_key() for display.
 import base64
 import hashlib
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
-from app.config import settings
+from app.config import PUBLIC_DEFAULT_KEY, settings
 
 
-def _get_fernet() -> Fernet:
-    secret = settings.secret_key.encode()
+def _get_fernet(secret_key: str) -> Fernet:
+    secret = secret_key.encode()
     # Deterministic salt derived from secret — no extra env var needed
     salt = hashlib.sha256(secret).digest()[:16]
     kdf = PBKDF2HMAC(
@@ -29,13 +29,14 @@ def _get_fernet() -> Fernet:
     return Fernet(key)
 
 
-_fernet: Fernet | None = None
+_fernet: MultiFernet | None = None
 
 
-def _fernet_instance() -> Fernet:
+def _fernet_instance() -> MultiFernet:
     global _fernet
     if _fernet is None:
-        _fernet = _get_fernet()
+        # Same scheme as app/auth/secrets.py: the public default is read-only.
+        _fernet = MultiFernet([_get_fernet(settings.secret_key), _get_fernet(PUBLIC_DEFAULT_KEY)])
     return _fernet
 
 

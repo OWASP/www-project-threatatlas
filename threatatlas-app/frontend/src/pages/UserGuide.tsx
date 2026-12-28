@@ -114,7 +114,7 @@ function GettingStarted() {
 
       <Section icon={BookOpen} title="First login and account basics">
         <Bullets items={[
-          <>Self-registration is disabled. A default administrator account is created on first start (see the installation guide). <strong>Change its password immediately.</strong></>,
+          <>Self-registration is disabled. A default administrator account is created on first start (see the installation guide). You choose a new password the first time you sign in.</>,
           <>Administrators invite new users from <strong>Settings → Team</strong>. The invitation link is sent by email, so SMTP must be configured.</>,
           <>Change your own password from the account menu at the bottom of the sidebar. The same menu switches between light, dark and system themes.</>,
           <>If your organization uses single sign-on or a directory, the login page shows a button for each enabled provider.</>,

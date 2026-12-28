@@ -185,7 +185,7 @@ async def diagram_presence(websocket: WebSocket, diagram_id: int) -> None:
     finally:
         db.close()
 
-    if user is None:
+    if user is None or user.must_change_password:
         await websocket.send_json({"type": "error", "message": "unauthorized"})
         await websocket.close(code=4401)
         return
