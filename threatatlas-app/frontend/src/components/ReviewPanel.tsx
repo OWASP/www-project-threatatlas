@@ -12,7 +12,7 @@ import {
   changesetsApi, threatsApi, mitigationsApi,
   type ChangeSet, type ChangeSetSummary, type ChangeItem,
 } from '@/lib/api';
-import { groupItems, itemTitle, evidenceUrl, type Names } from '@/lib/changesets';
+import { groupItems, itemTitle, evidenceUrl, removesText, type Names } from '@/lib/changesets';
 import { nodeLabel } from '@/lib/diff';
 import { toast } from 'sonner';
 import { formatDistanceToNow } from 'date-fns';
@@ -40,12 +40,14 @@ interface Props {
   currentEdges: any[];
   /** Bumped by the page on websocket changeset_updated. */
   refreshKey: number;
+  /** Saves pending canvas edits; resolves to false when the merge shouldn't go ahead. */
+  beforeMerge?: () => Promise<boolean>;
   onMerged: () => void;
   onChanged?: () => void;
 }
 
 export default function ReviewPanel({
-  open, onOpenChange, diagramId, canEdit, currentNodes, currentEdges, refreshKey, onMerged, onChanged,
+  open, onOpenChange, diagramId, canEdit, currentNodes, currentEdges, refreshKey, beforeMerge, onMerged, onChanged,
 }: Props) {
   const [list, setList] = useState<ChangeSetSummary[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
@@ -115,8 +117,16 @@ export default function ReviewPanel({
     if (!cs) return;
     setBusy(true);
     try {
+      if (beforeMerge && !(await beforeMerge())) {
+        toast.error('Save your canvas edits before merging');
+        return;
+      }
       const { data } = await changesetsApi.merge(diagramId, cs.id, resolutions);
-      toast.success(`Merged: ${data.applied} applied${data.failed ? `, ${data.failed} failed` : ''} (v${data.version})`);
+      if (data.failed) {
+        toast.warning(`${data.applied} applied, ${data.failed} failed. The branch stays open so you can retry or reject the failed items.`);
+      } else {
+        toast.success(`Merged: ${data.applied} applied (v${data.version})`);
+      }
       setCs(data.changeset);
       loadList();
       onMerged();
@@ -164,6 +174,7 @@ export default function ReviewPanel({
         <Badge className={STATUS_CLASS[item.status]} variant="secondary">{item.status}</Badge>
       </div>
       {item.rationale && <p className="text-xs text-muted-foreground">{item.rationale}</p>}
+      {removesText(item) && <p className="text-xs text-amber-700 dark:text-amber-400">{removesText(item)}</p>}
       {item.evidence && item.evidence.length > 0 && (
         <ul className="text-[11px] font-mono space-y-0.5">
           {item.evidence.map((ev, i) => {

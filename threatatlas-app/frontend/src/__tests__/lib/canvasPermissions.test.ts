@@ -3,6 +3,7 @@ import type { Edge, EdgeChange, Node, NodeChange } from '@xyflow/react';
 import {
   filterEdgeChangesForPermission,
   filterNodeChangesForPermission,
+  isCanvasEdit,
 } from '@/lib/canvasPermissions';
 
 describe('canvas edit permissions', () => {
@@ -37,5 +38,13 @@ describe('canvas edit permissions', () => {
     ];
 
     expect(filterEdgeChangesForPermission(changes, false)).toEqual([changes[0]]);
+  });
+
+  it('treats moves and resizes as edits, but not selection or measurement', () => {
+    const dimensions = { width: 100, height: 50 };
+    expect(isCanvasEdit({ type: 'position', id: 'n', position: { x: 1, y: 2 } })).toBe(true);
+    expect(isCanvasEdit({ type: 'dimensions', id: 'n', dimensions, resizing: true })).toBe(true);
+    expect(isCanvasEdit({ type: 'dimensions', id: 'n', dimensions })).toBe(false);
+    expect(isCanvasEdit({ type: 'select', id: 'n', selected: true })).toBe(false);
   });
 });

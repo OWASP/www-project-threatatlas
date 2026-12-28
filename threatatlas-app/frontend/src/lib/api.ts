@@ -322,7 +322,7 @@ export const diagramsApi = {
   list: (params?: { product_id?: number }) => api.get('/diagrams', { params }),
   get: (id: number) => api.get(`/diagrams/${id}`),
   create: (data: { product_id: number; name: string; description?: string; diagram_data?: any }) => api.post('/diagrams', data),
-  update: (id: number, data: { name?: string; description?: string; diagram_data?: any; auto_version?: boolean; version_comment?: string }) => api.put(`/diagrams/${id}`, data),
+  update: (id: number, data: { name?: string; description?: string; diagram_data?: any; auto_version?: boolean; version_comment?: string; base_rev?: string }) => api.put(`/diagrams/${id}`, data),
   delete: (id: number) => api.delete(`/diagrams/${id}`),
 };
 
@@ -370,6 +370,8 @@ export interface ChangeItem {
   reviewed_at: string | null;
   result_id: number | null;
   error: string | null;
+  /** Threats and mitigations deleted along with the element, for delete items. */
+  also_removes?: { threats: number; mitigations: number } | null;
 }
 
 export interface ChangeConflict {

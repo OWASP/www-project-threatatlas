@@ -5,10 +5,10 @@ Each diagram room tracks connected users. Messages:
     {type: "room_state", users: [...]}
     {type: "user_joined", user: {...}}
     {type: "user_left",   user: {...}}
-    {type: "diagram_updated", user_name: str, user_id: int}
+    {type: "diagram_updated", user_name: str, user_id: int, base: str | null, rev: str}
     {type: "error", message: str}
   client → server:
-    {type: "diagram_saved"}   → broadcast diagram_updated to other users
+    {type: "diagram_saved", base, rev}   → broadcast diagram_updated to other users
     (all other types silently ignored)
 """
 
@@ -240,7 +240,7 @@ async def diagram_presence(websocket: WebSocket, diagram_id: int) -> None:
             if msg_type == "diagram_saved":
                 await manager.broadcast(
                     diagram_id,
-                    {"type": "diagram_updated", "user_name": user_name, "user_id": user_id},
+                    {"type": "diagram_updated", "user_name": user_name, "user_id": user_id, "base": data.get("base"), "rev": data.get("rev")},
                     exclude_ws=websocket,
                 )
             elif msg_type == "cursor_move":
@@ -264,6 +264,7 @@ async def diagram_presence(websocket: WebSocket, diagram_id: int) -> None:
                         "type": "diagram_sync",
                         "user_id": user_id,
                         "user_name": user_name,
+                        "rev": data.get("rev"),
                         "nodes": data.get("nodes", []),
                         "edges": data.get("edges", []),
                     },

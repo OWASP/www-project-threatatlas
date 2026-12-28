@@ -22,6 +22,9 @@ class DiagramUpdate(DiagramBase):
     auto_version: bool | None = None
     version_comment: str | None = None
     snapshot: str | None = None
+    # graph_rev the new diagram_data was edited from. When set, the save is
+    # refused (409) if the canvas changed since. Omit to overwrite.
+    base_rev: str | None = None
 
 
 class Diagram(DiagramBase):
@@ -31,6 +34,7 @@ class Diagram(DiagramBase):
     can_edit: bool = False
     current_version: int = 0
     auto_version: bool = True
+    graph_rev: str
     source_repo_url: str | None = None
     source_ref: str | None = None
     source_commit: str | None = None

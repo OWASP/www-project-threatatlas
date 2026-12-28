@@ -135,6 +135,8 @@ def test_assistant_approve_all_files_to_review_branch(client: TestClient, db: Se
     assert ops == ["add_threat", "add_custom_mitigation"]
     assert cs.items[1].payload["threat_item_id"] == cs.items[0].id
 
+    diagram.diagram_data = {"nodes": [_node("api")], "edges": []}
+    db.flush()
     # Human approves and merges: threat + new KB mitigation linked to it.
     base = f"/api/diagrams/{diagram.id}/changesets/{cs.id}"
     client.post(f"{base}/review", headers=user_headers, json={"decision": "approved"})

@@ -34,9 +34,9 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
-from app.models import ChangeSet, ChangeSetItem, Diagram, User
+from app.models import ChangeSet, ChangeSetItem, Diagram, DiagramMitigation, DiagramThreat, User
 from app.services.audit import log_event
 from app.services.version_service import VersionService
 
@@ -161,6 +161,47 @@ def conflicts(cs: ChangeSet) -> list[dict]:
     return out
 
 
+def _rebase(base: dict | None, before: dict, after: dict) -> dict:
+    """Move `base` forward by what one merge changed, and nothing else.
+
+    Other people's edits must keep showing up as conflicts for the items that
+    are still open, so the base can't simply become the current graph.
+    """
+    out = _graph(base)
+    for kind in ("nodes", "edges"):
+        old, new = ({e.get("id"): e for e in g[kind]} for g in (before, after))
+        cur = {e.get("id"): e for e in out[kind]}
+        for eid in old.keys() | new.keys():
+            if old.get(eid) != new.get(eid):
+                cur.pop(eid, None)
+                if eid in new:
+                    cur[eid] = deepcopy(new[eid])
+        out[kind] = list(cur.values())
+    return out
+
+
+def attached_counts(db: Session, diagram_id: int, element_ids: set[str]) -> dict[str, int]:
+    """How many threats and mitigations sit on these elements."""
+    return {
+        name: db.query(m).filter(m.diagram_id == diagram_id, m.element_id.in_(element_ids)).count()
+        for name, m in (("threats", DiagramThreat), ("mitigations", DiagramMitigation))
+    }
+
+
+def _remove_attached(db: Session, diagram: Diagram, element_ids: set[str], user: User) -> None:
+    """Delete the threats and mitigations of elements that left the diagram."""
+    from app.routers import diagram_mitigations as dm_router
+    from app.routers import diagram_threats as dt_router
+
+    def ids(model):
+        return [i for (i,) in db.query(model.id).filter(model.diagram_id == diagram.id, model.element_id.in_(element_ids))]
+
+    for tid in ids(DiagramThreat):  # also deletes the mitigations linked to the threat
+        dt_router.delete_diagram_threat(diagram_threat_id=tid, current_user=user, db=db)
+    for mid in ids(DiagramMitigation):
+        dm_router.delete_diagram_mitigation(diagram_mitigation_id=mid, current_user=user, db=db)
+
+
 # ── Lifecycle ────────────────────────────────────────────────────────────────
 
 def open_changeset(
@@ -235,6 +276,7 @@ def review_items(db: Session, cs: ChangeSet, user: User, item_ids: list[int] | N
         if item_ids is None and item.status != "pending":
             continue
         item.status = decision
+        item.error = None
         item.reviewer_id = user.id if decision != "pending" else None
         item.reviewed_at = now if decision != "pending" else None
         if note is not None:
@@ -258,7 +300,11 @@ def _http_msg(exc: HTTPException) -> str:
 
 
 def merge(db: Session, cs: ChangeSet, user: User, resolutions: dict[str, str] | None = None) -> dict:
-    """Apply approved items to the real diagram. Pending items stay on the branch.
+    """Apply approved items to the real diagram. Pending and failed items stay on the branch.
+
+    The canvas is written first, so threats and mitigations are checked against
+    the diagram they will actually sit on. Those left on a deleted element are
+    removed with it.
 
     `resolutions` maps conflicting element_id -> "branch" | "main". Conflicts
     without a resolution block the merge.
@@ -272,6 +318,10 @@ def merge(db: Session, cs: ChangeSet, user: User, resolutions: dict[str, str] | 
     from app.schemas.model import ModelCreate
     from app.schemas.threat import DiagramThreatCreate, DiagramThreatUpdate
 
+    diagram = cs.diagram
+    # Locked until the graph is written, so a canvas save can't slip in between.
+    db.refresh(diagram, with_for_update=True)
+    db.refresh(cs)
     if cs.status != "open":
         raise ChangeSetError(f"Branch is {cs.status}")
     approved = [i for i in cs.items if i.status == "approved"]
@@ -286,9 +336,10 @@ def merge(db: Session, cs: ChangeSet, user: User, resolutions: dict[str, str] | 
     if unresolved:
         raise ChangeSetError(f"Unresolved conflicts on: {', '.join(sorted(unresolved))}")
 
-    diagram = cs.diagram
+    before = _graph(diagram.diagram_data)
     data = _graph(diagram.diagram_data)
-    created: dict[int, int] = {}  # item id -> created model/threat/mitigation id
+    # item id -> created model/threat/mitigation id, including earlier merges of this branch
+    created: dict[int, int] = {i.id: i.result_id for i in cs.items if i.status == "applied" and i.result_id is not None}
     applied = failed = 0
 
     def ref(p: dict, key: str, item_key: str) -> int | None:
@@ -301,9 +352,16 @@ def merge(db: Session, cs: ChangeSet, user: User, resolutions: dict[str, str] | 
             return rid
         return None
 
-    for item in approved:
+    graph_written = False
+    for item in sorted(approved, key=lambda i: i.op not in GRAPH_OPS):  # stable: graph items first
         p = item.payload
+        if item.op not in GRAPH_OPS and not graph_written:
+            if data != before:
+                diagram.diagram_data = deepcopy(data)
+            graph_written = True
         try:
+            if p.get("element_id") and p["element_id"] not in _elements(data):
+                raise ChangeSetError(f"element {p['element_id']} is not on the diagram")
             if item.op in GRAPH_OPS:
                 eid = _element_id(item)
                 if eid in open_conflicts and resolutions.get(eid) == "main":
@@ -401,38 +459,43 @@ def merge(db: Session, cs: ChangeSet, user: User, resolutions: dict[str, str] | 
             item.error = _http_msg(exc) if isinstance(exc, HTTPException) else str(exc)
             failed += 1
 
-    if any(i.op in GRAPH_OPS and i.status == "applied" for i in approved):
-        diagram.diagram_data = data
+    if not graph_written and data != before:
+        diagram.diagram_data = deepcopy(data)
     db.flush()
+    gone = _elements(before).keys() - _elements(data).keys()
+    if gone:
+        _remove_attached(db, diagram, gone, user)
     db.refresh(diagram)
-    version = VersionService.create_version(
-        db=db,
-        diagram=diagram,
-        comment=f"Merged '{cs.name}'" + (f" ({cs.agent_name})" if cs.agent_name else ""),
-    )
-    if cs.source_commit and cs.source_repo_url == diagram.source_repo_url:
-        diagram.source_commit = cs.source_commit  # the reviewed model now reflects this commit
-    cs.merged_by = user.id
-    cs.merged_at = datetime.now(timezone.utc)
-    cs.merged_version = version.version_number
-    if not any(i.status == "pending" for i in cs.items):
-        cs.status = "merged"
-    else:
-        # Remaining pending items continue on a rebased branch.
-        cs.base_version = diagram.current_version
-        cs.base_data = deepcopy(diagram.diagram_data)
+    if applied:
+        version = VersionService.create_version(
+            db=db,
+            diagram=diagram,
+            comment=f"Merged '{cs.name}'" + (f" ({cs.agent_name})" if cs.agent_name else ""),
+        )
+        if cs.source_commit and cs.source_repo_url == diagram.source_repo_url:
+            diagram.source_commit = cs.source_commit  # the reviewed model now reflects this commit
+        cs.merged_by = user.id
+        cs.merged_at = datetime.now(timezone.utc)
+        cs.merged_version = version.version_number
+        cs.base_version = version.version_number
+        if cs.base_data is not None:
+            cs.base_data = _rebase(cs.base_data, before, data)
+    # Failed items keep the branch open: a reviewer can approve them again to
+    # retry, or reject them.
+    if not any(i.status in ("pending", "failed") for i in cs.items):
+        cs.status = "merged" if cs.merged_version else "closed"  # closed: every item was resolved to main
     log_event(
         db,
         action="changeset_merged",
         entity_type="changeset",
         entity_name=cs.name,
-        details={"changeset_id": cs.id, "applied": applied, "failed": failed, "version": version.version_number},
+        details={"changeset_id": cs.id, "applied": applied, "failed": failed, "version": diagram.current_version},
         product_id=diagram.product_id,
         diagram_id=diagram.id,
         user_id=user.id,
     )
     db.commit()
-    return {"applied": applied, "failed": failed, "version": version.version_number, "status": cs.status}
+    return {"applied": applied, "failed": failed, "version": diagram.current_version, "status": cs.status}
 
 
 def close(db: Session, cs: ChangeSet, user: User) -> None:
@@ -473,6 +536,18 @@ def serialize(cs: ChangeSet, with_items: bool = True) -> dict:
         "counts": counts,
     }
     if with_items:
+        db = object_session(cs)
+
+        def removes(i: ChangeSetItem) -> dict[str, int] | None:
+            """What a reviewer also deletes by approving this item."""
+            if cs.status != "open" or i.op not in ("delete_node", "delete_edge") or i.status == "applied":
+                return None
+            ids = {_element_id(i)}
+            if i.op == "delete_node":
+                nid = i.payload["node_id"]
+                ids |= {e.get("id") for e in _graph(cs.diagram.diagram_data)["edges"] if nid in (e.get("source"), e.get("target"))}
+            return attached_counts(db, cs.diagram_id, ids)
+
         out["items"] = [
             {
                 "id": i.id,
@@ -486,6 +561,7 @@ def serialize(cs: ChangeSet, with_items: bool = True) -> dict:
                 "reviewed_at": i.reviewed_at.isoformat() if i.reviewed_at else None,
                 "result_id": i.result_id,
                 "error": i.error,
+                "also_removes": removes(i),
             }
             for i in cs.items
         ]

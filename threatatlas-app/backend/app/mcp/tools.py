@@ -406,6 +406,7 @@ def update_diagram(
     diagram_data: MCPDiagramData | None = None,
     version_comment: str | None = None,
     branch_id: int | None = None,
+    base_rev: str | None = None,
 ) -> dict:
     """Update a diagram, including replacing its full diagram_data (nodes/edges).
 
@@ -421,7 +422,9 @@ def update_diagram(
     name their `sourceHandle` and `targetHandle`; select opposing sides based on
     relative node positions and spread connections across suitable ports.
     Passing `version_comment` snapshots a version even if auto-versioning is
-    off."""
+    off. For direct writes, pass the `graph_rev` you got from get_diagram as
+    `base_rev`: the write is then refused (409) if someone changed the diagram
+    in between, instead of overwriting their work."""
     actor = get_mcp_actor(PROPOSE)
     diagram = _diagram_for_write(actor, diagram_id)
     if diagram_data is not None and _proposes(diagram, actor):
@@ -438,6 +441,7 @@ def update_diagram(
         description=description,
         diagram_data=diagram_data.model_dump(mode="json", by_alias=True) if diagram_data is not None else None,
         version_comment=version_comment,
+        base_rev=base_rev,
     )
     updated = _call(
         diagrams_router.update_diagram,

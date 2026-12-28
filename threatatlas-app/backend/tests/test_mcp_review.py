@@ -91,7 +91,8 @@ def test_item_references_resolve_within_branch(client: TestClient, db: Session, 
     threat = _create_threat(db, _create_framework(db, "LINDDUN"), "Linking")
     out = tool_value(call_tool(client, admin_headers, "propose_changes", {
         "diagram_id": diagram.id,
-        "items": [{"op": "add_model", "payload": {"framework_id": threat.framework_id, "name": "Privacy"}}],
+        "items": [{"op": "add_model", "payload": {"framework_id": threat.framework_id, "name": "Privacy"}},
+                  {"op": "upsert_node", "payload": {"node": _node("a", "API")}}],
     }))
     bid, model_item = out["branch_id"], out["item_ids"][0]
     tool_value(call_tool(client, admin_headers, "propose_changes", {
@@ -102,7 +103,7 @@ def test_item_references_resolve_within_branch(client: TestClient, db: Session, 
     base = f"/api/diagrams/{diagram.id}/changesets/{bid}"
     client.post(f"{base}/review", headers=admin_headers, json={"decision": "approved"})
     r = client.post(f"{base}/merge", headers=admin_headers, json={})
-    assert r.json()["applied"] == 2, r.json()
+    assert r.json()["applied"] == 3, r.json()
 
 
 def test_conflict_blocks_merge_until_resolved(client: TestClient, db: Session, admin_user, admin_headers):
@@ -192,3 +193,103 @@ def test_edge_to_rejected_node_fails_instead_of_dangling(client: TestClient, db:
     assert r.json()["applied"] == 1 and r.json()["failed"] == 1
     db.expire_all()
     assert diagram.diagram_data["edges"] == []
+
+
+# ── Merges must not leave bad data behind ─────────────────────────────────────
+
+def _branch(client, headers, diagram, items):
+    r = client.post(f"/api/diagrams/{diagram.id}/changesets", headers=headers, json={"name": "b", "items": items})
+    return f"/api/diagrams/{diagram.id}/changesets/{r.json()['id']}", [i["id"] for i in r.json()["items"]]
+
+
+def _review(client, headers, base, decision, ids=None):
+    r = client.post(f"{base}/review", headers=headers, json={"item_ids": ids, "decision": decision})
+    assert r.status_code == 200, r.text
+
+
+def _threat_item(model, threat, element_id):
+    return {"op": "add_threat", "payload": {"model_id": model.id, "threat_id": threat.id, "element_id": element_id, "element_type": "node"}}
+
+
+def test_threat_on_rejected_node_fails_and_can_be_retried(client: TestClient, db: Session, admin_user, admin_headers):
+    _, diagram, model, threat = _setup(db, admin_user)
+    base, (node, th) = _branch(client, admin_headers, diagram, [
+        {"op": "upsert_node", "payload": {"node": _node("a", "API")}}, _threat_item(model, threat, "a")])
+    _review(client, admin_headers, base, "rejected", [node])
+    _review(client, admin_headers, base, "approved", [th])
+    r = client.post(f"{base}/merge", headers=admin_headers, json={}).json()
+    assert (r["applied"], r["failed"], r["status"]) == (0, 1, "open")
+    assert "not on the diagram" in r["changeset"]["items"][1]["error"]
+    db.expire_all()
+    assert db.query(DiagramThreat).filter_by(diagram_id=diagram.id).count() == 0
+    assert diagram.current_version == 0  # nothing applied, no empty version
+
+    # The reviewer changes their mind: both go through.
+    _review(client, admin_headers, base, "approved", [node, th])
+    r = client.post(f"{base}/merge", headers=admin_headers, json={}).json()
+    assert (r["applied"], r["failed"], r["status"]) == (2, 0, "merged")
+
+
+def test_threat_listed_before_its_node_still_merges(client: TestClient, db: Session, admin_user, admin_headers):
+    _, diagram, model, threat = _setup(db, admin_user)
+    base, _ = _branch(client, admin_headers, diagram, [
+        _threat_item(model, threat, "a"), {"op": "upsert_node", "payload": {"node": _node("a", "API")}}])
+    _review(client, admin_headers, base, "approved")
+    assert client.post(f"{base}/merge", headers=admin_headers, json={}).json()["applied"] == 2
+
+
+def test_deleting_a_node_removes_what_was_attached(client: TestClient, db: Session, admin_user, admin_headers):
+    _, diagram, model, threat = _setup(db, admin_user)
+    diagram.diagram_data = {"nodes": [_node("a", "API"), _node("b", "DB")], "edges": [_edge("e", "a", "b")]}
+    for element in ("a", "e", "b"):
+        db.add(DiagramThreat(diagram_id=diagram.id, model_id=model.id, threat_id=threat.id, element_id=element, element_type="node"))
+    db.flush()
+    base, _ = _branch(client, admin_headers, diagram, [{"op": "delete_node", "payload": {"node_id": "a"}}])
+    # The reviewer is told first: the node's threat and its flow's.
+    item = client.get(base, headers=admin_headers).json()["items"][0]
+    assert item["also_removes"] == {"threats": 2, "mitigations": 0}
+    _review(client, admin_headers, base, "approved")
+    client.post(f"{base}/merge", headers=admin_headers, json={})
+    db.expire_all()
+    assert [t.element_id for t in db.query(DiagramThreat).filter_by(diagram_id=diagram.id)] == ["b"]
+
+
+def test_partial_merge_keeps_later_conflicts(client: TestClient, db: Session, admin_user, admin_headers):
+    _, diagram, _, _ = _setup(db, admin_user)
+    diagram.diagram_data = {"nodes": [_node("a", "Base")], "edges": []}
+    db.flush()
+    base, (edit_a, add_b) = _branch(client, admin_headers, diagram, [
+        {"op": "upsert_node", "payload": {"node": _node("a", "From agent")}},
+        {"op": "upsert_node", "payload": {"node": _node("b", "New")}}])
+    diagram.diagram_data = {"nodes": [_node("a", "From human")], "edges": []}
+    db.flush()
+    _review(client, admin_headers, base, "approved", [add_b])
+    r = client.post(f"{base}/merge", headers=admin_headers, json={}).json()
+    # Merging b must not make the human's edit of a look like the branch's base.
+    assert [c["element_id"] for c in r["changeset"]["conflicts"]] == ["a"]
+    _review(client, admin_headers, base, "approved", [edit_a])
+    assert client.post(f"{base}/merge", headers=admin_headers, json={}).status_code == 400
+
+
+# ── Saving an outdated canvas ─────────────────────────────────────────────────
+
+def test_outdated_canvas_save_is_refused(client: TestClient, db: Session, admin_user, admin_headers):
+    _, diagram, _, _ = _setup(db, admin_user)
+    url = f"/api/diagrams/{diagram.id}"
+    loaded = client.get(url, headers=admin_headers).json()["graph_rev"]
+    base, _ = _branch(client, admin_headers, diagram, [{"op": "upsert_node", "payload": {"node": _node("merged", "API")}}])
+    _review(client, admin_headers, base, "approved")
+    client.post(f"{base}/merge", headers=admin_headers, json={})
+
+    stale = {"diagram_data": {"nodes": [_node("mine", "Mine")], "edges": []}, "base_rev": loaded}
+    assert client.put(url, headers=admin_headers, json=stale).status_code == 409
+    db.expire_all()
+    assert [n["id"] for n in diagram.diagram_data["nodes"]] == ["merged"]
+
+    # Based on the current canvas it saves, and the reply carries the next rev.
+    current = client.get(url, headers=admin_headers).json()["graph_rev"]
+    r = client.put(url, headers=admin_headers, json={**stale, "base_rev": current})
+    assert r.status_code == 200 and r.json()["graph_rev"] not in (loaded, current)
+    # Saving the same canvas twice isn't a conflict; other clients may omit base_rev.
+    assert client.put(url, headers=admin_headers, json=stale).status_code == 200
+    assert client.put(url, headers=admin_headers, json={"diagram_data": {"nodes": [], "edges": []}}).status_code == 200

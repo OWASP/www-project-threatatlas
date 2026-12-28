@@ -46,6 +46,16 @@ export function itemTitle(item: ChangeItem, names: Names = {}): string {
   }
 }
 
+/** Warning for delete items that take threats or mitigations with them. */
+export function removesText(item: ChangeItem): string | null {
+  const { threats = 0, mitigations = 0 } = item.also_removes ?? {};
+  const parts = [
+    threats && `${threats} threat${threats === 1 ? '' : 's'}`,
+    mitigations && `${mitigations} mitigation${mitigations === 1 ? '' : 's'}`,
+  ].filter(Boolean);
+  return parts.length ? `Also deletes ${parts.join(' and ')} attached to it` : null;
+}
+
 /** Link to the evidence file when the repo is a github/gitlab https URL. */
 export function evidenceUrl(repo: string | null, commit: string | null, path: string, line?: number): string | null {
   if (!repo || !commit || !/^https:\/\/(github|gitlab)\.com\//.test(repo)) return null;

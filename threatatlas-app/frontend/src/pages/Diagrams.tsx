@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import axios from 'axios';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { toast } from 'sonner';
 import { useTheme } from 'next-themes';
@@ -110,7 +111,7 @@ import DiagramRightPanel from '@/components/DiagramRightPanel';
 import { useCollaboration } from '@/hooks/useCollaboration';
 import { CollabPresence } from '@/components/CollabPresence';
 import { CollabCursors } from '@/components/CollabCursors';
-import { filterEdgeChangesForPermission, filterNodeChangesForPermission } from '@/lib/canvasPermissions';
+import { filterEdgeChangesForPermission, filterNodeChangesForPermission, isCanvasEdit } from '@/lib/canvasPermissions';
 
 interface Product {
   id: number;
@@ -152,10 +153,19 @@ export function DiagramsContent() {
 
   // ── Dirty tracking / auto-save / live sync ────────────────────────────────
   const [isDirty, setIsDirty] = useState(false);
+  const isDirtyRef = useRef(false); // for callbacks that outlive a render
+  isDirtyRef.current = isDirty;
   const [autoSaveStatus, setAutoSaveStatus] = useState<'idle' | 'pending' | 'saved'>('idle');
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isApplyingRemoteRef = useRef(false);
+  // graph_rev our canvas is based on. The server refuses a save from an older one.
+  const revRef = useRef<string | null>(null);
+  // Collaborators whose live canvas we have received since the last load.
+  const syncedFromRef = useRef<Set<number>>(new Set());
+  const savingRef = useRef(false);
+  const saveRef = useRef<(silent?: boolean) => Promise<boolean>>(async () => true);
+  const [saveConflict, setSaveConflict] = useState(false);
 
   // ── Real-time collaboration presence ──────────────────────────────────────
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -174,7 +184,10 @@ export function DiagramsContent() {
     useCollaboration({
       diagramId: selectedDiagramForCollab,
       enabled: !!selectedDiagramForCollab,
-      onRemoteSync: (remoteNodes, remoteEdges) => {
+      onRemoteSync: (remoteNodes, remoteEdges, rev, userId) => {
+        // Drawn on another version (e.g. they haven't loaded a merge yet): applying it would undo ours.
+        if (rev !== revRef.current) return;
+        syncedFromRef.current.add(userId);
         isApplyingRemoteRef.current = true;
         setNodes(normalizeBoundaryChildren(remoteNodes));
         setEdges(remoteEdges);
@@ -185,11 +198,19 @@ export function DiagramsContent() {
         loadPendingCount();
       },
       onChangesetMerged: () => {
-        if (selectedDiagramRef.current) loadDiagramRef.current?.(selectedDiagramRef.current);
+        reloadAfterMerge();
         setReviewRefresh(k => k + 1);
         loadPendingCount();
       },
-      onRemoteSave: (userName) => {
+      onRemoteSave: ({ userName, userId, base, rev }) => {
+        if (rev && rev !== revRef.current) {
+          if (base === revRef.current && syncedFromRef.current.has(userId)) {
+            revRef.current = rev; // live sync already gave us what they saved
+          } else if (!isDirtyRef.current && selectedDiagramRef.current) {
+            loadDiagramRef.current?.(selectedDiagramRef.current);
+          }
+          // Otherwise keep our unsaved edits; saving them will ask what to do.
+        }
         // Refresh threat/mitigation badges silently when a collaborator saves
         if (selectedDiagramRef.current) {
           loadElementCounts(selectedDiagramRef.current, activeModelIdRef.current);
@@ -212,10 +233,12 @@ export function DiagramsContent() {
 
   const [nodes, setNodes, _onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, _onEdgesChange] = useEdgesState<Edge>([]);
+  const canvasRef = useRef({ nodes, edges });
+  canvasRef.current = { nodes, edges };
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const allowedChanges = filterNodeChangesForPermission(changes, canEditDiagram);
-    if (canEditDiagram && !isApplyingRemoteRef.current && changes.some(change => change.type !== 'select')) {
+    if (canEditDiagram && !isApplyingRemoteRef.current && changes.some(isCanvasEdit)) {
       setIsDirty(true);
     }
     _onNodesChange(allowedChanges);
@@ -223,7 +246,7 @@ export function DiagramsContent() {
 
   const onEdgesChange = useCallback((changes: EdgeChange[]) => {
     const allowedChanges = filterEdgeChangesForPermission(changes, canEditDiagram);
-    if (canEditDiagram && !isApplyingRemoteRef.current && changes.some(change => change.type !== 'select')) {
+    if (canEditDiagram && !isApplyingRemoteRef.current && changes.some(isCanvasEdit)) {
       setIsDirty(true);
     }
     _onEdgesChange(allowedChanges);
@@ -433,16 +456,15 @@ export function DiagramsContent() {
     }));
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     syncTimerRef.current = setTimeout(() => {
-      sendDiagramSync(cleanNodes, edges);
+      syncTimerRef.current = null;
+      sendDiagramSync(cleanNodes, edges, revRef.current);
     }, 200);
 
     // Auto-save after 3 seconds of inactivity.
     setAutoSaveStatus('pending');
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
-    autoSaveTimerRef.current = setTimeout(() => {
-      // Skip if a manual save is already in progress
-      if (!saving) handleSaveDiagram(true);
-    }, 3000);
+    // Through the ref: a save must use the canvas as it is then, not as it is now.
+    autoSaveTimerRef.current = setTimeout(() => saveRef.current(true), 3000);
 
     return () => {
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
@@ -551,6 +573,10 @@ export function DiagramsContent() {
   }, [selectedProduct]);
 
   useEffect(() => {
+    // Leaving a diagram with unsaved edits: this render still holds its canvas.
+    // ponytail: edits made during a save that is still running are lost here; queue saves per diagram if that bites.
+    if (isDirty) handleSaveDiagram(true);
+    setIsDirty(false);
     if (diagramId) {
       const id = parseInt(diagramId);
       setDiagramCanEdit(false);
@@ -588,7 +614,13 @@ export function DiagramsContent() {
   const loadDiagram = async (diagId: number) => {
     try {
       const response = await diagramsApi.get(diagId);
+      if (selectedDiagramRef.current !== diagId) return; // switched away meanwhile
       const diagram = response.data;
+      // A save still queued from the previous canvas must not run on this one.
+      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+      revRef.current = diagram.graph_rev;
+      syncedFromRef.current.clear();
+      setSaveConflict(false);
       setDiagramCanEdit(diagram.can_edit === true);
       setDiagramName(diagram.name);
       setDiagramSource({ source_repo_url: diagram.source_repo_url, source_commit: diagram.source_commit, latest_commit: diagram.latest_commit });
@@ -618,6 +650,12 @@ export function DiagramsContent() {
 
   loadDiagramRef.current = loadDiagram;
 
+  const reloadAfterMerge = () => {
+    if (!selectedDiagramRef.current) return;
+    if (isDirtyRef.current) setSaveConflict(true); // don't throw away unsaved edits
+    else loadDiagram(selectedDiagramRef.current);
+  };
+
   const handleCreateDiagram = async () => {
     if (!selectedProduct || !canEditProduct) return;
 
@@ -637,22 +675,45 @@ export function DiagramsContent() {
     }
   };
 
-  const handleSaveDiagram = async (silent = false) => {
-    if (!selectedDiagram || !canEditDiagram) return;
+  /** Save the canvas. Resolves to false when it wasn't saved. */
+  const handleSaveDiagram = async (silent = false, overwrite = false): Promise<boolean> => {
+    if (!selectedDiagram || !canEditDiagram) return false;
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    if (savingRef.current) {
+      // Try again once the current save is done.
+      autoSaveTimerRef.current = setTimeout(() => saveRef.current(silent), 500);
+      return false;
+    }
+    const isCurrent = () => selectedDiagramRef.current === selectedDiagram;
 
     try {
+      savingRef.current = true;
       setSaving(true);
       const cleanNodes = nodes.map(({ data: { threatCount: _t, mitigationCount: _m, isDropTarget: _d, heatmapEnabled: _he, maxSeverity: _ms, aiFocused: _af, ...restData }, ...rest }) => ({
         ...rest,
         data: restData,
       }));
-      await diagramsApi.update(selectedDiagram, {
+      const base = revRef.current;
+      if (syncTimerRef.current) {
+        // Collaborators must have this canvas before they hear it was saved.
+        clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+        sendDiagramSync(cleanNodes, edges, base, true);
+      }
+      const { data: saved } = await diagramsApi.update(selectedDiagram, {
         name: diagramName,
         diagram_data: { nodes: cleanNodes, edges },
         version_comment: versionComment || undefined,
+        base_rev: overwrite ? undefined : base ?? undefined,
       });
+      if (!isCurrent()) return true;
 
-      setIsDirty(false);
+      revRef.current = saved.graph_rev;
+      setCurrentVersion(saved.current_version || 0);
+      notifyDiagramSaved(base, saved.graph_rev);
+      setSaveConflict(false);
+      // Edits made while the request was running still need their own save.
+      if (canvasRef.current.nodes === nodes && canvasRef.current.edges === edges) setIsDirty(false);
       setAutoSaveStatus('saved');
       setTimeout(() => setAutoSaveStatus('idle'), 2500);
 
@@ -712,19 +773,29 @@ export function DiagramsContent() {
         // Snapshot failure is non-critical
       }
 
-      // Reload diagram to get updated version number
-      await loadDiagram(selectedDiagram);
-      // Notify collaborators that the diagram was saved
-      notifyDiagramSaved();
+      loadElementCounts(selectedDiagram, activeModelId);
       if (!silent) toast.success('Diagram saved successfully.');
+      return true;
     } catch (error) {
-      console.error('Error saving diagram:', error);
+      const conflict = axios.isAxiosError(error) && error.response?.status === 409;
+      if (!isCurrent()) {
+        toast.error(`Your last edits to "${diagramName}" weren't saved${conflict ? ' because someone else changed it' : ''}.`);
+        return false;
+      }
       setAutoSaveStatus('idle');
+      if (conflict) {
+        setSaveConflict(true);
+        return false;
+      }
+      console.error('Error saving diagram:', error);
       if (!silent) toast.error('Failed to save diagram.');
+      return false;
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
+  saveRef.current = handleSaveDiagram;
 
   const onConnect = useCallback(
     (params: Connection) => {
@@ -742,6 +813,7 @@ export function DiagramsContent() {
       };
       return [...eds, newEdge];
       });
+      setIsDirty(true);
     },
     [setEdges, canEditDiagram]
   );
@@ -750,6 +822,7 @@ export function DiagramsContent() {
     (oldEdge: Edge, newConnection: Connection) => {
       if (!canEditDiagram) return;
       setEdges((eds) => reconnectEdge(oldEdge, newConnection, eds));
+      setIsDirty(true);
     },
     [setEdges, canEditDiagram]
   );
@@ -776,11 +849,13 @@ export function DiagramsContent() {
 
     if (containingBoundary) {
       if (node.parentId === containingBoundary.id) return; // unchanged
+      setIsDirty(true);
       setNodes(nds => nds.map(n =>
         n.id !== node.id ? n : reparentBoundaryChild(node, allNodes, containingBoundary)
       ));
     } else if (node.parentId) {
       // Dragged outside its boundary — detach
+      setIsDirty(true);
       setNodes(nds => nds.map(n =>
         n.id !== node.id ? n : reparentBoundaryChild(node, allNodes)
       ));
@@ -804,6 +879,7 @@ export function DiagramsContent() {
       const nextNodes = [...nds, newNode];
       return nextNodes.sort((a: Node, b: Node) => (a.zIndex || 0) - (b.zIndex || 0));
     });
+    setIsDirty(true);
     return nodeId;
   };
 
@@ -850,6 +926,7 @@ export function DiagramsContent() {
     } else {
       setEdges((eds) => eds.filter((edge) => edge.id !== selectedElement.id));
     }
+    setIsDirty(true);
     setSelectedElement(null);
   };
 
@@ -1831,6 +1908,7 @@ export function DiagramsContent() {
                 )
               );
             }
+            setIsDirty(true);
             setSelectedElement({ ...selectedElement, label: name });
           }}
           onDescriptionChange={(_id, description) => {
@@ -1842,6 +1920,7 @@ export function DiagramsContent() {
                   : node
               )
             );
+            setIsDirty(true);
             setSelectedElement({ ...selectedElement, description });
           }}
           onChangeNodeType={(_id, newType) => {
@@ -1872,6 +1951,7 @@ export function DiagramsContent() {
                 };
               })
             );
+            setIsDirty(true);
             setSelectedElement({ ...selectedElement, nodeType: newType });
             requestAnimationFrame(() => setNodes(nds => [...nds]));
           }}
@@ -1925,6 +2005,29 @@ export function DiagramsContent() {
         </AlertDialogContent>
       </AlertDialog>
 
+      {/* Someone else changed the diagram under our unsaved edits */}
+      <AlertDialog open={saveConflict} onOpenChange={setSaveConflict}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>This diagram changed</AlertDialogTitle>
+            <AlertDialogDescription>
+              Someone saved or merged changes after you loaded it, so your latest edits aren't saved yet.
+              Load their version and lose your unsaved edits, or replace it with yours.
+              The replaced version stays in the version history.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Decide later</AlertDialogCancel>
+            <Button variant="outline" onClick={() => { setSaveConflict(false); handleSaveDiagram(false, true); }}>
+              Replace with mine
+            </Button>
+            <AlertDialogAction onClick={() => { if (selectedDiagram) loadDiagram(selectedDiagram); }}>
+              Load latest
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {selectedDiagram && (
         <ReviewPanel
           open={reviewOpen}
@@ -1935,7 +2038,8 @@ export function DiagramsContent() {
           currentEdges={edges}
           refreshKey={reviewRefresh}
           onChanged={loadPendingCount}
-          onMerged={() => { loadDiagram(selectedDiagram); loadPendingCount(); }}
+          beforeMerge={async () => !isDirty || handleSaveDiagram(true)}
+          onMerged={() => { reloadAfterMerge(); loadPendingCount(); }}
         />
       )}
 
