@@ -334,14 +334,14 @@ function Mcp() {
           <Card className="shadow-none">
             <CardHeader><CardTitle className="text-sm">OAuth 2.1 (recommended)</CardTitle></CardHeader>
             <CardContent className="space-y-2 text-sm text-muted-foreground">
-              <P>Point a client that supports MCP OAuth at the endpoint. It opens your browser to a ThreatAtlas sign-in and consent screen. Approve it and the client receives a scoped token.</P>
+              <P>Point a client that supports MCP OAuth at the endpoint. It opens ThreatAtlas in your browser, where you choose what it may do. Approve it and the client receives a scoped token.</P>
               <P>Access tokens last 1 hour and refresh tokens 30 days. Compliant clients refresh silently.</P>
             </CardContent>
           </Card>
           <Card className="shadow-none">
             <CardHeader><CardTitle className="text-sm">Personal API token</CardTitle></CardHeader>
             <CardContent className="space-y-2 text-sm text-muted-foreground">
-              <P>For clients without OAuth or for CI. Create a token under <strong className="text-foreground">Settings → Integrations → API Tokens</strong> and send it as a bearer token.</P>
+              <P>For clients without OAuth or for CI. Create a token under <strong className="text-foreground">Settings → Integrations → Access Tokens</strong> and send it as a bearer token.</P>
               <P>Tokens start with <C>ta_</C> and are shown once. Revoke them from the same screen if they leak.</P>
             </CardContent>
           </Card>
@@ -350,6 +350,7 @@ function Mcp() {
 
       <Section icon={Plug} title="Configure a client">
         <div className="space-y-3">
+          <P>Ready-to-copy setup, active sessions and the activity log are under <strong className="text-foreground">Settings → MCP</strong>.</P>
           <div className="space-y-1.5">
             <p className="text-xs font-medium text-muted-foreground">Claude Code (one command)</p>
             <CodeBlock code={`claude mcp add --transport http threatatlas ${endpoint}`} />

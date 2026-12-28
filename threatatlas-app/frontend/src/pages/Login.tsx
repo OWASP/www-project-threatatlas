@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Network, AlertCircle, Loader2, KeyRound, Eye, EyeOff, ShieldCheck, Users } from 'lucide-react';
+import { takeReturnPath } from '@/lib/returnTo';
 import { authApi, oidcLoginUrl, type LDAPProviderInfo, type OIDCProviderInfo } from '@/lib/api';
 
 export default function Login() {
@@ -46,7 +47,7 @@ export default function Login() {
       } else {
         await login(email, password);
       }
-      navigate('/');
+      navigate(takeReturnPath());
     } catch (err: unknown) {
       const detail = axios.isAxiosError(err) ? err.response?.data?.detail : null;
       setError(typeof detail === 'string' ? detail : 'Login failed. Please check your credentials.');

@@ -27,6 +27,7 @@ from app.models.mcp_oauth import (
     McpAuthorizationCode,
     McpAccessToken,
     McpRefreshToken,
+    McpEvent,
 )
 
 __all__ = [
@@ -68,5 +69,6 @@ __all__ = [
     "McpAuthorizationCode",
     "McpAccessToken",
     "McpRefreshToken",
+    "McpEvent",
 ]
 from app.models.changeset import ChangeSet, ChangeSetItem

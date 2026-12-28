@@ -2,6 +2,7 @@ import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { PasswordChangeForm } from '@/components/PasswordChangeDialog';
 import { Button } from '@/components/ui/button';
+import { rememberPage } from '@/lib/returnTo';
 
 export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading, user, token, loginWithToken, logout } = useAuth();
@@ -18,6 +19,7 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }
 
   if (!isAuthenticated) {
+    rememberPage();
     return <Navigate to="/login" replace />;
   }
 

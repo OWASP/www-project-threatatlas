@@ -14,16 +14,40 @@ from it. "One DB session per tool call" is not something the SDK's auth
 stack provides, so McpDbSessionMiddleware still wraps the app for that.
 """
 
+import time
+from typing import Any
+
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
 from app.config import settings
-from app.mcp.context import ALL_SCOPES, LEGACY_SCOPE
+from app.mcp.context import ALL_SCOPES, LEGACY_SCOPE, get_mcp_db_session
 from app.mcp.db_session_middleware import McpDbSessionMiddleware
 from app.mcp.oauth_provider import ThreatAtlasOAuthProvider
+from app.services.mcp_activity import record_tool_call
 
-mcp = FastMCP(
+
+class LoggedFastMCP(FastMCP):
+    """FastMCP that records every tool call for Settings → MCP."""
+
+    async def call_tool(self, name: str, arguments: dict[str, Any]):
+        started = time.perf_counter()
+        failure: Exception | None = None
+        try:
+            return await super().call_tool(name, arguments)
+        except Exception as exc:
+            failure = exc
+            raise
+        finally:
+            token = get_access_token()
+            if token is not None and token.subject is not None:
+                duration_ms = round((time.perf_counter() - started) * 1000)
+                record_tool_call(get_mcp_db_session(), token, name, arguments, duration_ms, failure)
+
+
+mcp = LoggedFastMCP(
     name="threatatlas",
     # Trailing slash matches what MCP clients (and our own tests) POST to —
     # this is registered as an exact-match Route, not a Mount, so a mismatch

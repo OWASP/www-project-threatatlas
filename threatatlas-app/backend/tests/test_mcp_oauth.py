@@ -1,8 +1,8 @@
 """Tests for the OAuth 2.1 authorization-code + PKCE browser-login flow
-backing the /mcp server (app/mcp/oauth_provider.py, app/routers/mcp_oauth_ui.py).
+backing the /mcp server (app/mcp/oauth_provider.py, app/routers/mcp_sessions.py).
 
-Full happy path: dynamic client registration -> /authorize redirects to our
-own first-party login page -> login -> consent -> /token exchange -> minted
+Full happy path: dynamic client registration -> /authorize redirects to the
+web app -> approval by the signed-in person -> /token exchange -> minted
 access token works against /mcp. Plus the PKCE/replay/expiry edge cases the
 SDK's TokenHandler enforces, and a refresh-token rotation round trip.
 
@@ -20,8 +20,10 @@ from urllib.parse import parse_qs, urlparse
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models import User
-from app.models.mcp_oauth import McpAuthorizationCode, McpOAuthClient
+from app.models.mcp_oauth import McpAuthorizationCode, McpOAuthClient, McpPendingAuthorization
+from tests.conftest import make_auth_headers
 from tests.test_mcp_server import rpc_post
 
 REDIRECT_URI = "https://client.example.com/callback"
@@ -33,11 +35,11 @@ def _pkce_pair() -> tuple[str, str]:
     return verifier, challenge
 
 
-def _register_client(client: TestClient, auth_method: str = "none") -> dict:
+def _register_client(client: TestClient, auth_method: str = "none", redirect_uri: str = REDIRECT_URI) -> dict:
     resp = client.post(
         "/register",
         json={
-            "redirect_uris": [REDIRECT_URI],
+            "redirect_uris": [redirect_uri],
             "token_endpoint_auth_method": auth_method,
             "client_name": "Test MCP Client",
         },
@@ -47,7 +49,7 @@ def _register_client(client: TestClient, auth_method: str = "none") -> dict:
 
 
 def _authorize(client: TestClient, client_id: str, code_challenge: str, state: str = "xyz") -> str:
-    """GET /authorize; returns the `req` id from the redirect to /oauth/login."""
+    """GET /authorize; returns the `req` id from the redirect to the web app."""
     resp = client.get(
         "/authorize",
         params={
@@ -62,20 +64,17 @@ def _authorize(client: TestClient, client_id: str, code_challenge: str, state: s
     )
     assert resp.status_code == 302, resp.text
     location = urlparse(resp.headers["location"])
-    assert location.path == "/oauth/login"
+    assert resp.headers["location"].startswith(f"{settings.frontend_url}/connect?")
     return parse_qs(location.query)["req"][0]
 
 
-def _login(client: TestClient, req: str, email: str, password: str = "testpass123") -> None:
-    resp = client.post("/oauth/login", data={"req": req, "email": email, "password": password})
+def _consent(client: TestClient, req: str, user: User, approve: bool = True, scopes: list[str] = []) -> str:
+    """Decide as `user`, already signed in to the web app; returns where the browser is sent."""
+    resp = client.post(
+        f"/api/mcp/authorizations/{req}", headers=make_auth_headers(user), json={"approve": approve, "scopes": scopes}
+    )
     assert resp.status_code == 200, resp.text
-    assert "Authorize access" in resp.text
-
-
-def _consent(client: TestClient, req: str, action: str = "approve") -> str:
-    resp = client.post("/oauth/consent", data={"req": req, "action": action}, follow_redirects=False)
-    assert resp.status_code == 302, resp.text
-    return resp.headers["location"]
+    return resp.json()["redirect_url"]
 
 
 def _exchange_code(client: TestClient, client_id: str, code: str, code_verifier: str) -> dict:
@@ -99,8 +98,7 @@ def _full_flow(client: TestClient, standard_user: User) -> dict:
     verifier, challenge = _pkce_pair()
 
     req = _authorize(client, registration["client_id"], challenge)
-    _login(client, req, standard_user.email)
-    location = _consent(client, req)
+    location = _consent(client, req, standard_user)
 
     query = parse_qs(urlparse(location).query)
     assert urlparse(location).path == "/callback"
@@ -136,8 +134,7 @@ def test_consent_deny_redirects_with_access_denied(client: TestClient, standard_
     _verifier, challenge = _pkce_pair()
 
     req = _authorize(client, registration["client_id"], challenge)
-    _login(client, req, standard_user.email)
-    location = _consent(client, req, action="deny")
+    location = _consent(client, req, standard_user, approve=False)
 
     query = parse_qs(urlparse(location).query)
     assert query["error"][0] == "access_denied"
@@ -150,8 +147,7 @@ def test_refresh_token_rotation_round_trip(client: TestClient, standard_user: Us
     verifier, challenge = _pkce_pair()
 
     req = _authorize(client, registration["client_id"], challenge)
-    _login(client, req, standard_user.email)
-    location = _consent(client, req)
+    location = _consent(client, req, standard_user)
     code = parse_qs(urlparse(location).query)["code"][0]
 
     first = _exchange_code(client, registration["client_id"], code, verifier)
@@ -199,8 +195,7 @@ def test_pkce_mismatch_rejected(client: TestClient, standard_user: User):
     _verifier, challenge = _pkce_pair()
 
     req = _authorize(client, registration["client_id"], challenge)
-    _login(client, req, standard_user.email)
-    location = _consent(client, req)
+    location = _consent(client, req, standard_user)
     code = parse_qs(urlparse(location).query)["code"][0]
 
     wrong_verifier, _ = _pkce_pair()
@@ -215,8 +210,7 @@ def test_used_authorization_code_rejected_on_replay(client: TestClient, standard
     verifier, challenge = _pkce_pair()
 
     req = _authorize(client, registration["client_id"], challenge)
-    _login(client, req, standard_user.email)
-    location = _consent(client, req)
+    location = _consent(client, req, standard_user)
     code = parse_qs(urlparse(location).query)["code"][0]
 
     first = _exchange_code(client, registration["client_id"], code, verifier)
@@ -270,3 +264,27 @@ def test_dynamically_registered_client_persisted(client: TestClient, db: Session
     assert row is not None
     assert row.redirect_uris == [REDIRECT_URI]
     assert row.token_endpoint_auth_method == "none"
+
+
+# ── Approval in the web app ──────────────────────────────────────────────────
+
+def test_approval_needs_a_signed_in_person(client: TestClient, standard_user: User, user_headers: dict):
+    req = _authorize(client, _register_client(client)["client_id"], _pkce_pair()[1])
+    url = f"/api/mcp/authorizations/{req}"
+    token = client.post("/api/api-tokens", headers=user_headers, json={
+        "name": "agent", "mcp_scopes": ["mcp:read", "mcp:propose", "mcp:write"]}).json()["token"]
+    assert client.post(url, json={"approve": True}).status_code in (401, 403)
+    assert client.post(url, headers={"Authorization": f"Bearer {token}"}, json={"approve": True}).status_code == 403
+
+    shown = client.get(url, headers=user_headers).json()
+    assert (shown["client_name"], shown["redirect_to"]) == ("Test MCP Client", "client.example.com")
+    _consent(client, req, standard_user)
+    assert client.get(url, headers=user_headers).status_code == 404  # answered once
+
+
+def test_unsafe_return_address_is_refused(client: TestClient, standard_user: User, user_headers: dict, db: Session):
+    req = _authorize(client, _register_client(client)["client_id"], _pkce_pair()[1])
+    db.query(McpPendingAuthorization).filter_by(id=req).update({"redirect_uri": "JavaScript:alert(1)//"})
+    url = f"/api/mcp/authorizations/{req}"
+    assert client.get(url, headers=user_headers).status_code == 400
+    assert client.post(url, headers=user_headers, json={"approve": True}).status_code == 400

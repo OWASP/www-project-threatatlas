@@ -89,7 +89,7 @@ _DEFAULT_PASSWORD_PATHS = {"/api/auth/me", "/api/users/me/password"}
 
 # Accounts, credentials and sign-in settings. A token that could write here
 # could give itself (or a new account) more access than it was granted.
-_HUMAN_ONLY_AREAS = {"api-tokens", "users", "groups", "invitations", "scim-tokens", "sso", "ldap"}
+_HUMAN_ONLY_AREAS = {"api-tokens", "users", "groups", "invitations", "scim-tokens", "sso", "ldap", "mcp"}
 _PROPOSE_PATH = re.compile(r"/api/diagrams/\d+/changesets/?")
 
 

@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { rememberPage } from '@/lib/returnTo';
 
 export function resolveApiBaseUrl(
   configuredUrl: string | undefined,
@@ -50,6 +51,7 @@ api.interceptors.response.use(
   (error) => {
     if (error.response?.status === 401) {
       localStorage.removeItem('token');
+      rememberPage();
       window.location.href = '/login';
     }
     return Promise.reject(error);
@@ -607,6 +609,49 @@ export const apiTokensApi = {
   list: () => api.get('/api-tokens'),
   create: (data: { name: string; mcp_scopes?: string[]; expires_in_days?: number | null }) => api.post('/api-tokens', data),
   revoke: (id: number) => api.delete(`/api-tokens/${id}`),
+};
+
+// MCP (Settings → MCP)
+export interface McpSession {
+  kind: 'oauth' | 'token';
+  key: string;
+  user_id: number;
+  user_name: string;
+  client_name: string;
+  scopes: string[];
+  signed_in_at: string | null;
+  last_used_at: string | null;
+  expires_at: string | null;
+}
+
+export interface McpEvent {
+  id: number;
+  user_name: string | null;
+  client_name: string;
+  action: string;
+  target: string | null;
+  status: 'ok' | 'denied' | 'error';
+  error: string | null;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+export interface McpAuthorization {
+  client_name: string;
+  redirect_to: string;
+  scopes: string[];
+}
+
+export const mcpApi = {
+  authorization: (req: string) => api.get<McpAuthorization>(`/mcp/authorizations/${encodeURIComponent(req)}`),
+  decide: (req: string, approve: boolean, scopes: string[]) =>
+    api.post<{ redirect_url: string }>(`/mcp/authorizations/${encodeURIComponent(req)}`, { approve, scopes }),
+  config: () => api.get<{ endpoint: string }>('/mcp/config'),
+  sessions: (everyone: boolean) => api.get<McpSession[]>('/mcp/sessions', { params: { everyone } }),
+  revoke: (s: McpSession) =>
+    api.delete(`/mcp/sessions/${s.kind}/${encodeURIComponent(s.key)}`, { params: { user_id: s.user_id } }),
+  activity: (everyone: boolean, limit: number, beforeId?: number) =>
+    api.get<McpEvent[]>('/mcp/activity', { params: { everyone, limit, before_id: beforeId } }),
 };
 
 // JIRA Integration

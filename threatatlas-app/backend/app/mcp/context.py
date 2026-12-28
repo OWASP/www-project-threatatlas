@@ -22,7 +22,7 @@ from app.models import User
 READ, PROPOSE, WRITE = "mcp:read", "mcp:propose", "mcp:write"
 ALL_SCOPES = [READ, PROPOSE, WRITE]
 # Granted when a client asks for nothing specific: agents can read and
-# propose, but writing directly needs an explicit grant on the consent screen.
+# propose, but writing directly needs an explicit grant on the approval page.
 DEFAULT_SCOPES = [READ, PROPOSE]
 LEGACY_SCOPE = "mcp"  # tokens issued before scopes existed: full access
 
@@ -46,7 +46,7 @@ class McpActor(NamedTuple):
         if scope not in self.scopes:
             raise ValueError(
                 f"403: this connection lacks the {scope} permission. "
-                f"Reconnect the MCP client and grant it on the ThreatAtlas consent screen."
+                f"Reconnect the MCP client and allow it when ThreatAtlas asks."
             )
 
     @property

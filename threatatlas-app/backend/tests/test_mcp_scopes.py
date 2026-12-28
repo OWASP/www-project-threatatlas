@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.models import ChangeSet, DiagramThreat
 from app.models.ai import AIConversation, AIMessage
-from tests.test_mcp_oauth import _authorize, _exchange_code, _login, _pkce_pair, _register_client
+from tests.test_mcp_oauth import _authorize, _consent, _exchange_code, _pkce_pair, _register_client
 from tests.test_mcp_server import (
     _create_diagram,
     _create_framework,
@@ -29,20 +29,19 @@ def _oauth_token(client: TestClient, user, scopes: list[str]) -> dict:
     reg = _register_client(client)
     verifier, challenge = _pkce_pair()
     req = _authorize(client, reg["client_id"], challenge)
-    _login(client, req, user.email)
-    resp = client.post("/oauth/consent", data={"req": req, "action": "approve", "scope": scopes}, follow_redirects=False)
-    code = parse_qs(urlparse(resp.headers["location"]).query)["code"][0]
+    location = _consent(client, req, user, scopes=scopes)
+    code = parse_qs(urlparse(location).query)["code"][0]
     tok = _exchange_code(client, reg["client_id"], code, verifier).json()
     return {"Authorization": f"Bearer {tok['access_token']}"}
 
 
-def test_consent_page_offers_scopes(client: TestClient, standard_user):
+def test_approval_offers_scopes(client: TestClient, user_headers):
     client.cookies.clear()
     reg = _register_client(client)
     _, challenge = _pkce_pair()
     req = _authorize(client, reg["client_id"], challenge)
-    resp = client.post("/oauth/login", data={"req": req, "email": standard_user.email, "password": "testpass123"})
-    assert "mcp:propose" in resp.text and "mcp:write" in resp.text
+    offered = client.get(f"/api/mcp/authorizations/{req}", headers=user_headers).json()["scopes"]
+    assert offered == ["mcp:read", "mcp:propose", "mcp:write"]
 
 
 def test_read_only_grant_cannot_propose(client: TestClient, db: Session, standard_user):

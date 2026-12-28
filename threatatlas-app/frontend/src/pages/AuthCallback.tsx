@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
+import { takeReturnPath } from '@/lib/returnTo';
 
 export default function AuthCallback() {
   const [params] = useSearchParams();
@@ -26,7 +27,7 @@ export default function AuthCallback() {
     }
 
     loginWithToken(token)
-      .then(() => navigate('/', { replace: true }))
+      .then(() => navigate(takeReturnPath(), { replace: true }))
       .catch(() => setError('Failed to finalize sign-in. Please try again.'));
   }, [params, loginWithToken, navigate]);
 

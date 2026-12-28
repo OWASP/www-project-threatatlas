@@ -49,7 +49,7 @@ Each MCP connection carries one or more permissions:
 | `mcp:propose` | `propose_changes`, `withdraw_proposals`, `link_source`, and the write tools when they file proposals (review mode) |
 | `mcp:write` | Direct changes: create/delete products and diagrams, create models and custom catalog entries, and the write tools on products set to direct writes |
 
-- **OAuth clients** choose on the consent screen. Read and propose are ticked; direct writes must be ticked on purpose.
+- **OAuth clients** choose on the approval page. Read and propose are ticked; direct writes must be ticked on purpose.
 - **API tokens** default to read + propose and expire after 90 days. Tick "Allow direct writes" when creating one to add `mcp:write`.
   The same scopes apply when the token calls the REST API: `GET` needs `mcp:read`, opening a review branch needs `mcp:propose`,
   every other write needs `mcp:write`. No API token can manage accounts, credentials or sign-in settings, change a product's
@@ -80,11 +80,10 @@ Point a client that supports MCP's OAuth flow (Claude.ai, Claude Desktop,
 Claude Code) at the endpoint above. It discovers
 `/.well-known/oauth-authorization-server` and
 `/.well-known/oauth-protected-resource/mcp`, dynamically registers itself,
-and opens your browser to a ThreatAtlas login/consent screen — styled the
-same as the app's own login page, so it's clear you're still signing into
-ThreatAtlas and not handing credentials to a third party. Approve the
-request and the client receives a scoped access token; no copying tokens
-around.
+and opens ThreatAtlas in your browser. If you're already signed in there, you
+only choose what the client may do and approve it. Otherwise you sign in first,
+with a password, LDAP or single sign-on, and then approve. The client receives a
+scoped access token; no copying tokens around.
 
 Access tokens are valid for 1 hour and refresh tokens for 30 days; compliant
 clients refresh silently in the background.
@@ -92,7 +91,7 @@ clients refresh silently in the background.
 ### 2. Personal API token (headless clients / CI)
 
 For clients that don't do OAuth, create a long-lived token under
-**Settings → Integrations → API Tokens** and send it as a bearer token:
+**Settings → Integrations → Access Tokens** and send it as a bearer token:
 
 ```
 Authorization: Bearer ta_xxxxxxxxxxxxxxxxxxxxxxxxxxxxx
@@ -102,6 +101,20 @@ A JWT from a normal logged-in session works the same way. Treat either as a
 long-lived credential. API tokens can propose changes but cannot approve or
 merge them — revoke it from the same screen if it's ever
 compromised.
+
+## Settings → MCP
+
+Everything for connected agents is in one place:
+
+- **Connect an agent**: this instance's address and ready-to-copy setup for Claude Code, Codex and other clients.
+- **Active sessions**: the clients that can use ThreatAtlas right now, with their permissions, last use and expiry.
+  MCP requests are stateless, so this lists valid access, not open connections. API tokens appear once they have been
+  used over MCP. **Revoke** cuts a client off immediately; for an API token it deletes the token.
+- **Activity log**: sign-ins, revocations and every tool call, with the result and duration. Arguments
+  are never stored. Entries are kept for about 90 days.
+
+You see your own sessions and activity. Administrators can turn on **Show all users** and revoke anyone's access.
+API tokens can read these lists for their owner but can't revoke anything.
 
 ## Configuring a client
 
@@ -248,7 +261,8 @@ BACKEND_BASE_URL=https://your-threatatlas-instance.example.com
 
 This defaults to `http://localhost:3001` (the frontend/nginx origin, which proxies `/mcp` and the OAuth endpoints to the backend), which is fine for local dev but
 **must** be updated to the real public origin before enabling MCP in
-production — the same idea as `FRONTEND_URL`.
+production — the same idea as `FRONTEND_URL`, which must also be right: the
+approval page opens there.
 
 ## Troubleshooting
 

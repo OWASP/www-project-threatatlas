@@ -12,6 +12,7 @@ import ComponentLibrary from '@/pages/ComponentLibrary';
 import Analytics from '@/pages/Analytics';
 import Login from '@/pages/Login';
 import AuthCallback from '@/pages/AuthCallback';
+import ConnectAgent from '@/pages/ConnectAgent';
 import Changelog from '@/pages/Changelog';
 import About from '@/pages/About';
 import UserGuide from '@/pages/UserGuide';
@@ -183,6 +184,7 @@ export function App() {
             <Route path="/login" element={<ErrorBoundary><Login /></ErrorBoundary>} />
             <Route path="/auth/callback" element={<ErrorBoundary><AuthCallback /></ErrorBoundary>} />
             <Route path="/accept-invitation/:token" element={<ErrorBoundary><AcceptInvitation /></ErrorBoundary>} />
+            <Route path="/connect" element={<ErrorBoundary><ProtectedRoute><ConnectAgent /></ProtectedRoute></ErrorBoundary>} />
             <Route
               path="/*"
               element={
