@@ -13,6 +13,8 @@ import {
 import { Key, Loader2, Lock } from 'lucide-react';
 import { Field, FieldLabel, FieldError } from '@/components/ui/field';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
+import { PasswordHint } from '@/components/PasswordHint';
+import { missingPasswordRules } from '@/lib/password';
 
 /** The password form itself, also shown full-page when a change is required. */
 export function PasswordChangeForm({ onChanged, onCancel }: { onChanged: () => void; onCancel?: () => void }) {
@@ -89,11 +91,13 @@ export function PasswordChangeForm({ onChanged, onCancel }: { onChanged: () => v
               type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Minimum 8 characters"
+              placeholder="Enter new password"
+              aria-describedby="new-password-rules"
               required
               disabled={loading}
             />
           </InputGroup>
+          <PasswordHint id="new-password-rules" password={newPassword} />
           <FieldError>{error.includes('New password') ? error : ''}</FieldError>
         </Field>
 
@@ -144,7 +148,7 @@ export function PasswordChangeForm({ onChanged, onCancel }: { onChanged: () => v
         )}
         <Button
           type="submit"
-          disabled={loading || !currentPassword || !newPassword || !confirmPassword}
+          disabled={loading || !currentPassword || missingPasswordRules(newPassword).length > 0 || !confirmPassword}
         >
           {loading ? (
             <>

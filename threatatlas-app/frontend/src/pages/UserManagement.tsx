@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
+import { PasswordHint } from '@/components/PasswordHint';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -411,10 +412,12 @@ export default function UserManagement() {
                     type="password"
                     value={createPassword}
                     onChange={(e) => setCreatePassword(e.target.value)}
-                    placeholder="Minimum 8 characters"
+                    placeholder="Enter a password"
+                    aria-describedby="create-password-rules"
                     required
                     disabled={createLoading}
                   />
+                  <PasswordHint id="create-password-rules" password={createPassword} />
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="create-role">Role *</Label>
@@ -745,8 +748,10 @@ export default function UserManagement() {
                 value={editPassword}
                 onChange={(e) => setEditPassword(e.target.value)}
                 placeholder="Leave blank to keep current password"
+                aria-describedby="edit-password-rules"
                 disabled={editLoading}
               />
+              {editPassword && <PasswordHint id="edit-password-rules" password={editPassword} />}
             </div>
             <div className="space-y-2">
               <Label htmlFor="edit-role">Role</Label>
