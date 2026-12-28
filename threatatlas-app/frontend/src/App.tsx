@@ -38,6 +38,7 @@ import {
 import { BreadcrumbProvider, useBreadcrumb } from '@/contexts/BreadcrumbContext';
 import { Input } from '@/components/ui/input';
 import NotificationBell from '@/components/NotificationBell';
+import ThemeSwitch from '@/components/ThemeSwitch';
 
 function HeaderBreadcrumb() {
   const location = useLocation();
@@ -147,7 +148,8 @@ function AppContent() {
             <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
             <HeaderBreadcrumb />
           </div>
-          <div className="flex items-center gap-1 px-4">
+          <div className="flex items-center gap-2 px-4">
+            <ThemeSwitch />
             <NotificationBell />
           </div>
         </header>

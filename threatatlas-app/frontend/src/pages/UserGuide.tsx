@@ -116,7 +116,7 @@ function GettingStarted() {
         <Bullets items={[
           <>Self-registration is disabled. A default administrator account is created on first start (see the installation guide). You choose a new password the first time you sign in.</>,
           <>Administrators invite new users from <strong>Settings → Team</strong>. The invitation link is sent by email, so SMTP must be configured.</>,
-          <>Change your own password from the account menu at the bottom of the sidebar. The same menu switches between light, dark and system themes.</>,
+          <>Change your own password from the account menu at the bottom of the sidebar. Switch between light, system and dark themes next to the notification bell.</>,
           <>If your organization uses single sign-on or a directory, the login page shows a button for each enabled provider.</>,
         ]} />
         <Note tone="warning">
@@ -180,7 +180,7 @@ function Modeling() {
           <><strong>Version history:</strong> snapshots are saved as you work. Compare two versions, including threat and mitigation changes, or restore an older one.</>,
           <><strong>Collaboration:</strong> several people can edit at once with live cursors and presence indicators. Changes auto-save after a few seconds.</>,
           <><strong>Read-only access:</strong> viewers can inspect, export and view history, but cannot change the canvas, threats, mitigations or models.</>,
-          <><strong>Heat map:</strong> toggle it in the toolbar to colour elements by their most severe threat.</>,
+          <><strong>Heat map:</strong> turn it on in the toolbar&apos;s View menu to colour elements by their most severe threat.</>,
           <><strong>Import from Draw.io:</strong> upload a <C>.drawio</C> or <C>.xml</C> file and it is converted to an editable diagram. The AI can classify each element as a process, data store, external entity, data flow or trust boundary.</>,
         ]} />
       </Section>
@@ -271,7 +271,7 @@ function AiAssistant() {
           selected framework. Nothing is added automatically: every proposal is shown as a card that you approve or dismiss.
         </P>
         <Bullets items={[
-          <>Open a diagram and use the <strong>AI Analysis</strong> tab in the right panel.</>,
+          <>Open a diagram and click <strong>AI</strong> in the toolbar.</>,
           <>Each proposal shows a confidence level (high, medium or low). The assistant can also propose removing duplicate or outdated threats.</>,
           <><strong>AI focus:</strong> right-click an element and choose <em>Set as AI Focus</em> to limit analysis to the elements you care about.</>,
           <><strong>Incremental analysis:</strong> banners point out elements that are not yet analysed or were added since the last save, with one-click targeted analysis.</>,

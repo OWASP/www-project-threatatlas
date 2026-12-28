@@ -41,6 +41,7 @@ export interface DiagramRightPanelProps {
   // Active tab control (lifted to parent)
   activeTab: 'inspector' | 'ai';
   onTabChange: (tab: 'inspector' | 'ai') => void;
+  onClose: () => void;
   // AI chat props
   diagramId: number | null;
   productId: number | null;
@@ -1143,7 +1144,7 @@ function InspectorPanel({
 // ── Main DiagramRightPanel ────────────────────────────────────────────────────
 
 export default function DiagramRightPanel({
-  activeTab, onTabChange,
+  activeTab, onTabChange, onClose,
   diagramId, productId, activeModelId, frameworkId,
   unanalyzedNodes, newNodesSinceSave,
   focusedNodeIds, focusedNodeLabels, onClearFocus,
@@ -1160,8 +1161,10 @@ export default function DiagramRightPanel({
       <div className="flex border-b border-border/50 shrink-0">
         <button
           onClick={() => onTabChange('inspector')}
+          disabled={!selectedElement}
+          title={selectedElement ? undefined : 'Select an element to inspect it'}
           className={cn(
-            'flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-medium transition-colors border-b-2',
+            'disabled:opacity-50 disabled:pointer-events-none flex-1 flex items-center justify-center gap-1.5 py-2.5 text-xs font-medium transition-colors border-b-2',
             activeTab === 'inspector'
               ? 'border-primary text-primary'
               : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -1192,6 +1195,9 @@ export default function DiagramRightPanel({
             )}
           </button>
         )}
+        <Button variant="ghost" size="icon" className="h-8 w-8 self-center mx-1 shrink-0" aria-label="Close panel" title="Close panel" onClick={onClose}>
+          <X className="h-4 w-4" />
+        </Button>
       </div>
 
       {/* Tab content */}

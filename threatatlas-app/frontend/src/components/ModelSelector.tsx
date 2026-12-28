@@ -303,10 +303,10 @@ export default function ModelSelector({
   const selectedModel = models.find(m => m.id === selectedModelId);
 
   return (
-    <div className="flex items-center gap-1.5 w-full justify-start align-center">
+    <div className="flex min-w-0 items-center gap-1.5">
       <Select value={selectedModelId?.toString() || 'all'} onValueChange={handleModelSelect}>
-        <SelectTrigger className="w-fit py-5 flex items-center gap-1.5 h-10! bg-background border-muted shadow-sm px-2 rounded-lg overflow-hidden shrink-0">
-          <div className="flex items-center gap-2">
+        <SelectTrigger className={`min-w-28 max-w-64 shrink **:data-[slot=select-value]:min-w-0 ${selectedModel ? '**:data-[slot=badge]:hidden' : ''}`}>
+          <div className="flex min-w-0 items-center gap-2">
             <Layers className="h-4 w-4 text-primary" />
             <SelectValue placeholder="Select a model" />
           </div>
@@ -320,8 +320,8 @@ export default function ModelSelector({
           </SelectItem>
           {models.map((model) => (
             <SelectItem key={model.id} value={model.id.toString()} className="h-10 px-2 py-2 rounded-none">
-              <div className="flex items-center gap-2">
-                <span>{model.name}</span>
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="truncate" title={model.name}>{model.name}</span>
                 <Badge variant="outline" className="text-[10px] opacity-70">
                   {model.threat_count}
                 </Badge>
@@ -333,9 +333,9 @@ export default function ModelSelector({
 
       {
         selectedModel && (
-          <div className="flex w-fit items-center gap-1.5 h-10 bg-background border shadow-sm px-2 rounded-lg overflow-hidden shrink-0">
+          <div className="hidden @6xl:flex w-fit items-center gap-1.5 h-8 border px-2 rounded-lg overflow-hidden shrink-0">
             <div className="flex items-center gap-1.5 group cursor-help pr-2 border-r h-full overflow-hidden">
-              <Badge variant="secondary" className="h-6 px-1.5 text-[10px] font-black uppercase tracking-tighter shrink-0 bg-primary/10 text-primary border-primary/20">
+              <Badge variant="secondary" className="h-5 px-1.5 text-[10px] font-semibold shrink-0 bg-primary/10 text-primary border-primary/20">
                 {selectedModel.framework_name}
               </Badge>
             </div>
@@ -347,34 +347,34 @@ export default function ModelSelector({
                     selectedModel.status === 'archived' ? 'secondary' :
                       'outline'
                 }
-                className="capitalize h-6 px-1.5 text-[10px] font-bold shrink-0 shadow-sm"
+                className="capitalize h-5 px-1.5 text-[10px] font-semibold shrink-0"
               >
                 {selectedModel.status.replace('_', ' ')}
               </Badge>
             </div>
 
             <TooltipProvider>
-              <div className="flex items-center gap-3 h-full font-mono">
+              <div className="flex items-center gap-1 h-full">
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <div className="flex items-center gap-1 hover:bg-muted/50 px-1.5 py-1 rounded transition-colors cursor-default">
                       <BarChart3 className="h-4 w-4 text-primary" />
-                      <span className="text-[14px] font-black tabular-nums">{selectedModel.threat_count}</span>
-                      <span className="text-[9px] font-bold text-muted-foreground uppercase opacity-60">Threats</span>
+                      <span className="text-xs font-semibold tabular-nums">{selectedModel.threat_count}</span>
+                      <span className="sr-only">Threats</span>
                     </div>
                   </TooltipTrigger>
-                  <TooltipContent>Detected security threats for this model</TooltipContent>
+                  <TooltipContent>Threats in this model</TooltipContent>
                 </Tooltip>
 
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <div className="flex items-center gap-1 hover:bg-muted/50 px-1.5 py-1 rounded transition-colors cursor-default">
                       <ShieldCheck className="h-4 w-4" style={{ color: 'var(--element-mitigation)' }} />
-                      <span className="text-[14px] font-black tabular-nums">{selectedModel.mitigation_count}</span>
-                      <span className="text-[9px] font-bold text-muted-foreground uppercase opacity-60">Mitigations</span>
+                      <span className="text-xs font-semibold tabular-nums">{selectedModel.mitigation_count}</span>
+                      <span className="sr-only">Mitigations</span>
                     </div>
                   </TooltipTrigger>
-                  <TooltipContent>Mitigations</TooltipContent>
+                  <TooltipContent>Mitigations in this model</TooltipContent>
                 </Tooltip>
               </div>
             </TooltipProvider>

@@ -1,14 +1,10 @@
 import { Link, useLocation } from 'react-router-dom';
-import { useTheme } from 'next-themes';
 import {
     Box,
     ChevronsUpDown,
     LayoutDashboard,
     Library,
     Network,
-    Moon,
-    Sun,
-    Monitor,
     LogOut,
     PieChart,
     Notebook,
@@ -38,8 +34,6 @@ import {
     DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuLabel,
-    DropdownMenuRadioGroup,
-    DropdownMenuRadioItem,
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -72,7 +66,6 @@ export default function AppSidebar() {
     const location = useLocation();
     const { state, isMobile } = useSidebar();
     const { user, logout, isAdmin } = useAuth();
-    const { theme, setTheme } = useTheme();
 
     const [logoutOpen, setLogoutOpen] = useState(false);
     const [pendingApprovals, setPendingApprovals] = useState(0);
@@ -311,13 +304,6 @@ export default function AppSidebar() {
                                             </DropdownMenuItem>
                                         )}
                                     />
-                                    <DropdownMenuSeparator />
-                                    <DropdownMenuLabel className="text-xs text-muted-foreground font-normal">Theme</DropdownMenuLabel>
-                                    <DropdownMenuRadioGroup value={theme ?? 'system'} onValueChange={setTheme}>
-                                        <DropdownMenuRadioItem value="light"><Sun className="h-4 w-4" />Light</DropdownMenuRadioItem>
-                                        <DropdownMenuRadioItem value="dark"><Moon className="h-4 w-4" />Dark</DropdownMenuRadioItem>
-                                        <DropdownMenuRadioItem value="system"><Monitor className="h-4 w-4" />System</DropdownMenuRadioItem>
-                                    </DropdownMenuRadioGroup>
                                     <DropdownMenuSeparator />
                                     <DropdownMenuItem
                                         variant="destructive"

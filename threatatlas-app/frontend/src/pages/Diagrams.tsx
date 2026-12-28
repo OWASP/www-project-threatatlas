@@ -5,7 +5,6 @@ import { toast } from 'sonner';
 import { useTheme } from 'next-themes';
 import {
   ReactFlow,
-  MiniMap,
   Controls,
   Background,
   useNodesState,
@@ -82,12 +81,14 @@ import {
   Maximize,
   Minimize,
   X,
-  Map,
   ZoomIn,
-  PanelRight,
   ImageIcon,
   FileJson,
   GitBranch,
+  ChevronDown,
+  Eye,
+  MoreHorizontal,
+  Scan,
 } from 'lucide-react';
 import { buildTmBom } from '@/lib/tmbom';
 import {
@@ -96,6 +97,14 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip';
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import DiagramNode from '@/components/DiagramNode';
 import DiagramEdge from '@/components/DiagramEdge';
 import NewDiagramWizard from '@/components/NewDiagramWizard';
@@ -189,8 +198,8 @@ export function DiagramsContent() {
         if (rev !== revRef.current) return;
         syncedFromRef.current.add(userId);
         isApplyingRemoteRef.current = true;
-        setNodes(normalizeBoundaryChildren(remoteNodes));
-        setEdges(remoteEdges);
+        setNodes(keepSelection(normalizeBoundaryChildren(remoteNodes), canvasRef.current.nodes));
+        setEdges(keepSelection(remoteEdges, canvasRef.current.edges));
         requestAnimationFrame(() => { isApplyingRemoteRef.current = false; });
       },
       onChangesetUpdated: () => {
@@ -235,6 +244,11 @@ export function DiagramsContent() {
   const [edges, setEdges, _onEdgesChange] = useEdgesState<Edge>([]);
   const canvasRef = useRef({ nodes, edges });
   canvasRef.current = { nodes, edges };
+  // Selection is saved and synced with the canvas data. Keep what is selected here, not what someone else had selected.
+  const keepSelection = <T extends Node | Edge>(incoming: T[], current: T[]): T[] => {
+    const selected = new Set(current.filter(x => x.selected).map(x => x.id));
+    return incoming.map(x => ({ ...x, selected: selected.has(x.id) }));
+  };
 
   const onNodesChange = useCallback((changes: NodeChange[]) => {
     const allowedChanges = filterNodeChangesForPermission(changes, canEditDiagram);
@@ -251,7 +265,7 @@ export function DiagramsContent() {
     }
     _onEdgesChange(allowedChanges);
   }, [_onEdgesChange, canEditDiagram]);
-  const { fitView, getNodes, getEdges, screenToFlowPosition } = useReactFlow();
+  const { fitView, getNodes, getEdges, getViewport, setViewport, screenToFlowPosition } = useReactFlow();
 
   // ── Boundary attach state ──────────────────────────────────────────────────
   const [dragOverBoundaryId, setDragOverBoundaryId] = useState<string | null>(null);
@@ -375,7 +389,6 @@ export function DiagramsContent() {
           const el = node as HTMLElement;
           if (el.classList) {
             if (el.classList.contains('react-flow__controls')) return false;
-            if (el.classList.contains('react-flow__minimap')) return false;
             if (el.classList.contains('react-flow__panel')) return false;
             if (el.classList.contains('react-flow__attribution')) return false;
             if (el.classList.contains('react-flow__background')) return false;
@@ -417,8 +430,18 @@ export function DiagramsContent() {
   // ── End wizard state ───────────────────────────────────────────────────────
 
   // ── Right panel tab control ───────────────────────────────────────────────
-  const [rightPanelTab, setRightPanelTab] = useState<'inspector' | 'ai'>('inspector');
+  const [rightPanel, setRightPanel] = useState<'inspector' | 'ai' | null>(null);
   const [selectedElement, setSelectedElement] = useState<{ id: string; type: 'node' | 'edge'; label: string; nodeType?: string; description?: string } | null>(null);
+  // Gone when the element is, however it was removed. The inspector only shows while this is set.
+  const inspected = selectedElement &&
+    (selectedElement.type === 'node' ? nodes : edges).some(e => e.id === selectedElement.id) ? selectedElement : null;
+  const visiblePanel = rightPanel === 'inspector' && !inspected ? null : rightPanel;
+  const clearSelection = () => {
+    setSelectedElement(null);
+    setNodes(nds => nds.map(n => n.selected ? { ...n, selected: false } : n));
+    setEdges(eds => eds.map(e => e.selected ? { ...e, selected: false } : e));
+  };
+
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [diagramToDelete, setDiagramToDelete] = useState<Diagram | null>(null);
 
@@ -428,13 +451,27 @@ export function DiagramsContent() {
 
   useEffect(() => {
     if (!canEditDiagram) {
-      setRightPanelTab('inspector');
+      setRightPanel(p => p === 'ai' ? null : p);
       setShowVersionComment(false);
       setIsCreatingModel(false);
       setIsEditingModel(false);
       setIsDeletingModel(false);
     }
   }, [canEditDiagram]);
+
+  // Opening the panel narrows the canvas: bring the element back if the panel now covers it.
+  useEffect(() => {
+    if (visiblePanel !== 'inspector' || !inspected) return;
+    const canvas = canvasElRef.current?.getBoundingClientRect();
+    const el = canvasElRef.current
+      ?.querySelector(`.react-flow__${inspected.type}[data-id="${CSS.escape(inspected.id)}"]`)?.getBoundingClientRect();
+    if (!canvas || !el) return;
+    const shift = Math.min(el.right - canvas.right, el.left - canvas.left) + (el.right > canvas.right ? 24 : 0);
+    if (el.right <= canvas.right || shift <= 0) return;
+    const viewport = getViewport();
+    setViewport({ ...viewport, x: viewport.x - shift }, { duration: 200 });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visiblePanel, inspected?.id]);
 
   // Threat/mitigation count badges per element_id
   const [elementCounts, setElementCounts] = useState<Record<string, { t: number; m: number; maxSeverity?: string }>>({});
@@ -513,19 +550,16 @@ export function DiagramsContent() {
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeModelId, selectedDiagram]);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const canvasElRef = useRef<HTMLDivElement>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [rightPanelOpen, setRightPanelOpen] = useState(true);
-  const [showMiniMap, setShowMiniMap] = useState(true);
   const [showZoomControls, setShowZoomControls] = useState(true);
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
-      containerRef.current?.requestFullscreen().catch(() => {});
-      setIsFullscreen(true);
+      // The whole page, not just the editor: menus and dialogs render in <body> and would be hidden.
+      document.documentElement.requestFullscreen().catch(() => {});
     } else {
       document.exitFullscreen();
-      setIsFullscreen(false);
     }
   };
 
@@ -577,6 +611,8 @@ export function DiagramsContent() {
     // ponytail: edits made during a save that is still running are lost here; queue saves per diagram if that bites.
     if (isDirty) handleSaveDiagram(true);
     setIsDirty(false);
+    clearSelection();
+    setRightPanel(null);
     if (diagramId) {
       const id = parseInt(diagramId);
       setDiagramCanEdit(false);
@@ -633,8 +669,8 @@ export function DiagramsContent() {
           zIndex: node.data.type === 'boundary' ? -1 : (node.zIndex || 0)
         }))).sort((a: Node, b: Node) => (a.zIndex || 0) - (b.zIndex || 0));
         isApplyingRemoteRef.current = true;
-        setNodes(loadedNodes);
-        setEdges(diagram.diagram_data.edges || []);
+        setNodes(keepSelection(loadedNodes, canvasRef.current.nodes));
+        setEdges(keepSelection(diagram.diagram_data.edges || [], canvasRef.current.edges));
         setSavedNodeIds(new Set(loadedNodes.map((n: Node) => n.id)));
         setIsDirty(false);
         setAutoSaveStatus('idle');
@@ -751,7 +787,6 @@ export function DiagramsContent() {
               const el = node as HTMLElement;
               if (el.classList) {
                 if (el.classList.contains('react-flow__controls')) return false;
-                if (el.classList.contains('react-flow__minimap')) return false;
                 if (el.classList.contains('react-flow__panel')) return false;
                 if (el.classList.contains('react-flow__attribution')) return false;
                 if (el.classList.contains('react-flow__background')) return false;
@@ -903,7 +938,7 @@ export function DiagramsContent() {
       nodeType: node.data.type as string,
       description: (node.data.description as string) ?? ''
     });
-    setRightPanelTab('inspector');
+    setRightPanel('inspector');
   };
 
   const handleEdgeClick = (_event: React.MouseEvent, edge: Edge) => {
@@ -912,7 +947,7 @@ export function DiagramsContent() {
       type: 'edge',
       label: (edge.label as string) || 'Data Flow'
     });
-    setRightPanelTab('inspector');
+    setRightPanel('inspector');
   };
 
   const handleDeleteElement = () => {
@@ -1035,7 +1070,7 @@ export function DiagramsContent() {
     setAiFocusNodeIds(prev =>
       prev.includes(nodeId) ? prev.filter(id => id !== nodeId) : [...prev, nodeId]
     );
-    setRightPanelTab('ai');
+    setRightPanel('ai');
   }, [canEditDiagram]);
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
@@ -1087,8 +1122,10 @@ export function DiagramsContent() {
           setIsDirty(true);
         }
       }
-      if (e.key === 'Escape') {
+      // Menus and dialogs that close on Escape prevent the default; leave the selection alone then.
+      if (e.key === 'Escape' && !e.defaultPrevented) {
         setContextMenu(null);
+        clearSelection();
       }
     };
     window.addEventListener('keydown', handler);
@@ -1403,287 +1440,143 @@ export function DiagramsContent() {
   }
 
   return (
-    <div ref={containerRef} className="h-full flex flex-col bg-background overflow-hidden"
+    <div className={`${isFullscreen ? 'fixed inset-0 z-40' : 'h-full'} flex flex-col bg-background overflow-hidden`}
       style={{ colorScheme: 'light dark' }}
     >
-      {/* ── Toolbar (h-12) ── */}
-      <div className="h-12 border-b bg-background flex items-center justify-between px-3 z-20 shadow-sm relative shrink-0 overflow-x-auto">
+      {/* ── Toolbar (h-12) ── labels and details drop out as it gets narrower, so nothing overlaps */}
+      <div className="@container h-12 border-b bg-background z-20 shadow-sm relative shrink-0 overflow-x-auto">
+        <div className="flex h-full items-center gap-2 px-3">
 
-        {/* Left: collab presence + save status */}
-        <div className="flex items-center gap-2 min-w-0">
-          <CollabPresence users={collabUsers} />
-          {!canEditDiagram && (
-            <Badge variant="secondary" className="text-[10px] font-semibold uppercase tracking-wide">
-              Read only
-            </Badge>
-          )}
-          {diagramSource.source_repo_url && (
-            <span className="text-[11px] text-muted-foreground shrink-0" title={diagramSource.source_repo_url}>
-              {repoShortName(diagramSource.source_repo_url)}
-              {diagramSource.source_commit && <> @ {diagramSource.source_commit.slice(0, 7)}</>}
-              {diagramSource.source_commit && diagramSource.latest_commit && diagramSource.source_commit !== diagramSource.latest_commit && (
-                <span className="text-amber-600 ml-1">
-                  model at {diagramSource.source_commit.slice(0, 7)}, agent saw {diagramSource.latest_commit.slice(0, 7)}
-                </span>
-              )}
-            </span>
-          )}
-          {autoSaveStatus === 'saved' && !saving && (
-            <span className="text-[11px] text-success font-medium flex items-center gap-1 shrink-0">
-              <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-              Auto-saved
-            </span>
-          )}
-          {autoSaveStatus === 'pending' && !saving && (
-            <span className="text-[11px] text-muted-foreground flex items-center gap-1 shrink-0">
-              <span className="h-1.5 w-1.5 rounded-full bg-warning animate-pulse inline-block" />
-              Unsaved
-            </span>
-          )}
-        </div>
+          {/* Left: analysis model + status */}
+          <ModelSelector
+            diagramId={selectedDiagram}
+            selectedModelId={activeModelId}
+            onModelChange={(modelId, model) => {
+              activeModelIdRef.current = modelId;
+              setActiveModelId(modelId);
+              setActiveModel(model);
+            }}
+            externalCreateOpen={isCreatingModel}
+            onExternalCreateClose={() => setIsCreatingModel(false)}
+            externalEditOpen={isEditingModel}
+            onExternalEditClose={() => setIsEditingModel(false)}
+            externalDeleteOpen={isDeletingModel}
+            onExternalDeleteClose={() => setIsDeletingModel(false)}
+            canEdit={canEditDiagram}
+          />
 
-        {/* Right: model selector + actions + save */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          <div className="shrink-0">
-            <ModelSelector
-              diagramId={selectedDiagram}
-              selectedModelId={activeModelId}
-              onModelChange={(modelId, model) => {
-                activeModelIdRef.current = modelId;
-                setActiveModelId(modelId);
-                setActiveModel(model);
-              }}
-              externalCreateOpen={isCreatingModel}
-              onExternalCreateClose={() => setIsCreatingModel(false)}
-              externalEditOpen={isEditingModel}
-              onExternalEditClose={() => setIsEditingModel(false)}
-              externalDeleteOpen={isDeletingModel}
-              onExternalDeleteClose={() => setIsDeletingModel(false)}
-              canEdit={canEditDiagram}
-            />
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" aria-label="Model actions" title="Model actions" disabled={!canEditDiagram}>
+                <MoreHorizontal className="h-4 w-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent className="w-44">
+              <DropdownMenuItem onSelect={() => setIsCreatingModel(true)}><Plus /> New model</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setIsEditingModel(true)} disabled={!activeModelId}><Pencil /> Edit model</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={() => setIsDeletingModel(true)} disabled={!activeModelId}><Trash2 /> Delete model</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+            {!canEditDiagram && (
+              <Badge variant="secondary" className="text-[10px] font-semibold uppercase tracking-wide">
+                Read only
+              </Badge>
+            )}
+            {diagramSource.source_repo_url && (
+              <span className="hidden @7xl:block truncate text-[11px] text-muted-foreground" title={diagramSource.source_repo_url}>
+                {repoShortName(diagramSource.source_repo_url)}
+                {diagramSource.source_commit && <> @ {diagramSource.source_commit.slice(0, 7)}</>}
+                {diagramSource.source_commit && diagramSource.latest_commit && diagramSource.source_commit !== diagramSource.latest_commit && (
+                  <span className="text-amber-600 ml-1">
+                    model at {diagramSource.source_commit.slice(0, 7)}, agent saw {diagramSource.latest_commit.slice(0, 7)}
+                  </span>
+                )}
+              </span>
+            )}
+            {autoSaveStatus === 'saved' && !saving && (
+              <span className="text-[11px] text-success font-medium flex items-center gap-1 shrink-0">
+                <svg className="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none"><path d="M3 8l3.5 3.5L13 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                Auto-saved
+              </span>
+            )}
+            {autoSaveStatus === 'pending' && !saving && (
+              <span className="text-[11px] text-muted-foreground flex items-center gap-1 shrink-0">
+                <span className="h-1.5 w-1.5 rounded-full bg-warning animate-pulse inline-block" />
+                Unsaved
+              </span>
+            )}
           </div>
 
+          {/* Right: people + actions + save */}
+          <CollabPresence users={collabUsers} />
           <TooltipProvider>
-              <div className="h-8 w-px bg-border/40 mx-0.5 shrink-0" />
+            <div className="flex shrink-0 items-center gap-0.5">
+              <ToolbarButton label="AI Threat Analysis" text="AI" active={rightPanel === 'ai'} disabled={!canEditDiagram}
+                onClick={() => setRightPanel(p => p === 'ai' ? null : 'ai')}>
+                <Sparkles className="h-4 w-4" />
+              </ToolbarButton>
+              <ToolbarButton label="Review proposed changes" text="Review" count={pendingCount} onClick={() => setReviewOpen(true)}>
+                <GitBranch className="h-4 w-4" />
+              </ToolbarButton>
+              <ToolbarButton label="Version History" onClick={() => setVersionHistoryOpen(true)}>
+                <History className="h-4 w-4" />
+              </ToolbarButton>
+              <ToolbarButton label="Revision Note" active={showVersionComment} disabled={!canEditDiagram}
+                onClick={() => setShowVersionComment(v => !v)}>
+                <MessageSquare className="h-4 w-4" />
+              </ToolbarButton>
 
-              <div className="flex items-center bg-muted/40 rounded-lg p-0.5 gap-0.5">
-                {/* Model actions */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-primary hover:bg-primary/10"
-                      onClick={() => setIsCreatingModel(true)} disabled={!canEditDiagram}>
-                      <Plus className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>New Model</TooltipContent>
-                </Tooltip>
+              <div className="mx-1 h-4 w-px bg-border" />
 
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                      onClick={() => setIsEditingModel(true)} disabled={!canEditDiagram || !activeModelId}>
-                      <Pencil className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Edit Model</TooltipContent>
-                </Tooltip>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2" aria-label="View" title="View">
+                    <Eye className="h-4 w-4" />
+                    <span className="hidden @3xl:inline text-xs">View</span>
+                    <ChevronDown className="h-3 w-3 text-muted-foreground" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  <DropdownMenuItem onSelect={() => fitView({ duration: 800 })}><Scan /> Fit to screen</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={toggleFullscreen}>
+                    {isFullscreen ? <Minimize /> : <Maximize />} {isFullscreen ? 'Exit full screen' : 'Full screen'}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuCheckboxItem checked={heatmapEnabled} onCheckedChange={setHeatmapEnabled}><Flame /> Risk heat map</DropdownMenuCheckboxItem>
+                  <DropdownMenuCheckboxItem checked={showZoomControls} onCheckedChange={setShowZoomControls}><ZoomIn /> Zoom controls</DropdownMenuCheckboxItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
 
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive/60 hover:text-destructive hover:bg-destructive/10"
-                      onClick={() => setIsDeletingModel(true)} disabled={!canEditDiagram || !activeModelId}>
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Delete Model</TooltipContent>
-                </Tooltip>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2" aria-label="Import and export" title="Import and export">
+                    <Download className="h-4 w-4" />
+                    <span className="hidden @3xl:inline text-xs">File</span>
+                    <ChevronDown className="h-3 w-3 text-muted-foreground" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-64">
+                  <DropdownMenuItem onSelect={() => setShowImportChoice(true)} disabled={!canEditDiagram}><Upload /> Import Draw.io or JSON</DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={handleExportJson}><Download /> Download JSON</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={handleExportJpg}><ImageIcon /> Download JPG</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={handleExportTmBom}><FileJson /> Download TM-BOM (experimental)</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
 
-                <div className="h-4 w-px bg-border/60 mx-0.5" />
-
-                {/* Diagram actions */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant={showVersionComment ? 'secondary' : 'ghost'} size="icon" className="h-8 w-8"
-                      onClick={() => setShowVersionComment(!showVersionComment)} disabled={!canEditDiagram}>
-                      <MessageSquare className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Revision Note</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleExportJson}>
-                      <Download className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Download (JSON)</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleExportTmBom} disabled={!selectedDiagram}>
-                      <FileJson className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Download (CycloneDX TM-BOM, experimental)</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={handleExportJpg}>
-                      <ImageIcon className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Download (JPG)</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setVersionHistoryOpen(true)}>
-                      <History className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Version History</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2" onClick={() => setReviewOpen(true)} disabled={!selectedDiagram}>
-                      <GitBranch className="h-4 w-4" />
-                      <span className="text-xs">Review</span>
-                      {pendingCount > 0 && <Badge className="h-4 px-1.5 text-[10px]">{pendingCount}</Badge>}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Review proposed changes</TooltipContent>
-                </Tooltip>
-
-                <div className="h-4 w-px bg-border/60 mx-0.5" />
-
-                {/* AI + View */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant={rightPanelTab === 'ai' ? 'secondary' : 'ghost'}
-                      size="icon"
-                      className="h-8 w-8 text-primary hover:text-primary hover:bg-primary/10"
-                      onClick={() => setRightPanelTab(rightPanelTab === 'ai' ? 'inspector' : 'ai')}
-                      disabled={!canEditDiagram}
-                    >
-                      <Sparkles className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>AI Threat Analysis</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => fitView({ duration: 800 })}>
-                      <Grid3x3 className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Fit View</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant={heatmapEnabled ? 'secondary' : 'ghost'}
-                      size="icon"
-                      className={`h-8 w-8 ${heatmapEnabled ? 'text-caution' : ''}`}
-                      onClick={() => setHeatmapEnabled(v => !v)}
-                    >
-                      <Flame className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Risk Heat Map</TooltipContent>
-                </Tooltip>
-
-                {/* Import Draw.io */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-8 w-8"
-                      disabled={!canEditDiagram}
-                      onClick={() => {
-                        if (selectedDiagram) {
-                          setShowImportChoice(true);
-                        } else {
-                          setImportMode('new');
-                          setImportDialogOpen(true);
-                        }
-                      }}>
-                      <Upload className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Import Draw.io or JSON</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={toggleFullscreen}>
-                      {isFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{isFullscreen ? 'Exit Full Screen' : 'Full Screen'}</TooltipContent>
-                </Tooltip>
-
-                <div className="h-4 w-px bg-border/60 mx-0.5" />
-
-                {/* Canvas overlay toggles */}
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant={showMiniMap ? 'secondary' : 'ghost'}
-                      size="icon"
-                      className="h-8 w-8"
-                      onClick={() => setShowMiniMap(v => !v)}
-                    >
-                      <Map className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{showMiniMap ? 'Hide Overview' : 'Show Overview'}</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant={showZoomControls ? 'secondary' : 'ghost'}
-                      size="icon"
-                      className="h-8 w-8"
-                      onClick={() => setShowZoomControls(v => !v)}
-                    >
-                      <ZoomIn className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{showZoomControls ? 'Hide Zoom Controls' : 'Show Zoom Controls'}</TooltipContent>
-                </Tooltip>
-
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant={rightPanelOpen ? 'secondary' : 'ghost'}
-                      size="icon"
-                      className="h-8 w-8"
-                      onClick={() => setRightPanelOpen(v => !v)}
-                    >
-                      <PanelRight className="h-4 w-4" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>{rightPanelOpen ? 'Collapse Panel' : 'Expand Panel'}</TooltipContent>
-                </Tooltip>
-              </div>
-
-              <div className="h-8 w-px bg-border/40 mx-0.5 shrink-0" />
-
-              <Button
-                onClick={() => handleSaveDiagram(false)}
-                disabled={saving || !canEditDiagram}
-                size="sm"
-                className="h-8 px-4 font-semibold shadow-sm bg-primary hover:bg-primary/90 transition-all active:scale-95"
-              >
-                <Save className="mr-1.5 h-3.5 w-3.5" />
-                {saving ? 'Saving…' : 'Save'}
-              </Button>
+            <Button
+              onClick={() => handleSaveDiagram(false)}
+              disabled={saving || !canEditDiagram}
+              size="sm"
+              className="h-8 shrink-0 px-3 font-semibold shadow-sm"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saving ? 'Saving…' : 'Save'}
+            </Button>
           </TooltipProvider>
         </div>
       </div>
@@ -1721,6 +1614,7 @@ export function DiagramsContent() {
 
         {/* Canvas */}
         <div
+          ref={canvasElRef}
           className="flex-1 relative min-w-0"
           onContextMenu={e => {
             setContextMenu(prev => prev ? { ...prev, screenPos: { x: e.clientX, y: e.clientY } } : null);
@@ -1756,7 +1650,7 @@ export function DiagramsContent() {
               const pos = screenToFlowPosition({ x: e.clientX, y: e.clientY });
               setContextMenu({ type: 'pane', position: pos, screenPos: { x: e.clientX, y: e.clientY } });
             }}
-            onPaneClick={() => setContextMenu(null)}
+            onPaneClick={() => { setContextMenu(null); setSelectedElement(null); }}
             onMouseMove={(e) => {
               const bounds = (e.currentTarget as HTMLElement).getBoundingClientRect();
               const flowPos = screenToFlowPosition({ x: e.clientX - bounds.left, y: e.clientY - bounds.top });
@@ -1777,19 +1671,6 @@ export function DiagramsContent() {
                 showZoom
                 showFitView
                 className="bg-background border shadow-xl rounded-lg overflow-hidden"
-              />
-            )}
-            {showMiniMap && (
-              <MiniMap
-                className="bg-background border shadow-xl rounded-xl"
-                nodeColor={(node) => {
-                  const type = node.data.type as string;
-                  if (type === 'process') return 'var(--primary)';
-                  if (type === 'datastore') return 'var(--element-datastore)';
-                  if (type === 'external') return 'var(--element-external)';
-                  return 'var(--element-boundary)';
-                }}
-                maskColor="rgba(0, 0, 0, 0.05)"
               />
             )}
             <Background variant={BackgroundVariant.Dots} gap={16} size={1} className="bg-muted/10" />
@@ -1865,9 +1746,10 @@ export function DiagramsContent() {
         </div>
 
         {/* Right panel */}
-        {rightPanelOpen && <DiagramRightPanel
-          activeTab={rightPanelTab}
-          onTabChange={setRightPanelTab}
+        {visiblePanel && <DiagramRightPanel
+          activeTab={visiblePanel}
+          onTabChange={setRightPanel}
+          onClose={() => setRightPanel(null)}
           diagramId={selectedDiagram}
           productId={selectedProduct}
           activeModelId={activeModelId}
@@ -1888,7 +1770,7 @@ export function DiagramsContent() {
           onProposalApproved={() => {
             if (selectedDiagram) loadElementCounts(selectedDiagram, activeModelId);
           }}
-          selectedElement={selectedElement}
+          selectedElement={inspected}
           onRename={(_id, name) => {
             if (!selectedElement || !canEditDiagram) return;
             if (selectedElement.type === 'node') {
@@ -2154,6 +2036,26 @@ function ToolPanel({
         )}
       </div>
     </aside>
+  );
+}
+
+function ToolbarButton({ label, text, count = 0, active, children, ...props }: {
+  label: string;
+  text?: string;
+  count?: number;
+  active?: boolean;
+} & React.ComponentProps<typeof Button>) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant={active ? 'secondary' : 'ghost'} size="sm" className="h-8 min-w-8 gap-1.5 px-2" aria-label={label} {...props}>
+          {children}
+          {text && <span className="hidden @3xl:inline text-xs">{text}</span>}
+          {count > 0 && <Badge className="h-4 px-1.5 text-[10px]">{count}</Badge>}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
