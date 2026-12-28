@@ -293,3 +293,18 @@ def test_outdated_canvas_save_is_refused(client: TestClient, db: Session, admin_
     # Saving the same canvas twice isn't a conflict; other clients may omit base_rev.
     assert client.put(url, headers=admin_headers, json=stale).status_code == 200
     assert client.put(url, headers=admin_headers, json={"diagram_data": {"nodes": [], "edges": []}}).status_code == 200
+
+
+def test_display_state_is_not_a_change(client: TestClient, db: Session, admin_user, admin_headers):
+    """The canvas saves measured sizes and selection; neither is an edit."""
+    _, diagram, _, _ = _setup(db, admin_user)
+    diagram.diagram_data = {"nodes": [_node("a", "API")], "edges": []}
+    db.flush()
+    base, _ = _branch(client, admin_headers, diagram, [{"op": "delete_node", "payload": {"node_id": "a"}}])
+    shown = {**_node("a", "API"), "measured": {"width": 96, "height": 96}, "selected": True, "zIndex": 0}
+    diagram.diagram_data = {"nodes": [shown], "edges": []}
+    db.flush()
+    assert client.get(base, headers=admin_headers).json()["conflicts"] == []
+    out = tool_value(call_tool(client, admin_headers, "update_diagram", {
+        "diagram_id": diagram.id, "diagram_data": {"nodes": [_node("a", "API")], "edges": []}}))
+    assert out["proposed"] is False

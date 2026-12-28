@@ -19,6 +19,9 @@ Built:
 - **Built-in assistant** proposals are filed on a review branch in review mode (`status: filed` on the chat card).
 - **MCP scopes** `mcp:read` / `mcp:propose` / `mcp:write`, chosen on the OAuth consent screen and per API token.
 - **AGENTS.md** and the `skills/threatatlas-threat-model` skill.
+- **Safe saves**: a canvas save carries the `graph_rev` it started from and gets a 409 if the diagram changed since.
+- **Clean merges**: no threats or mitigations on missing elements; a branch with failed items stays open for a retry.
+- **API token scopes** apply to the REST API as well as MCP.
 
 Design choices that differ from the phases below:
 - A *branch* is a changeset, not a second copy of the diagram. It is a list of items

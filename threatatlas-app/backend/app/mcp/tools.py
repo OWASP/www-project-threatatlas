@@ -230,7 +230,7 @@ def _graph_diff_items(old: dict | None, new: dict) -> list[dict]:
         before = {e.get("id"): e for e in old.get(key, [])}
         after = {e.get("id"): e for e in new.get(key, [])}
         for eid, el in after.items():
-            if before.get(eid) != el:
+            if not changeset_svc.same_element(before.get(eid), el):
                 items.append({"op": f"upsert_{kind}", "payload": {kind: el}})
         for eid in before.keys() - after.keys():
             items.append({"op": f"delete_{kind}", "payload": {f"{kind}_id": eid}})

@@ -129,6 +129,18 @@ def _element_id(item: ChangeSetItem) -> str | None:
     return p.get("node_id") or p.get("edge_id")
 
 
+# React Flow display state that the canvas saves along with each element.
+_VIEW_STATE = {"measured", "selected", "dragging", "resizing", "zIndex"}
+
+
+def same_element(a: dict | None, b: dict | None) -> bool:
+    """Whether two versions of a node or edge are the same to a person."""
+    def content(e: dict | None) -> dict | None:
+        return e and {k: v for k, v in e.items() if k not in _VIEW_STATE}
+
+    return content(a) == content(b)
+
+
 def _elements(data: dict | None) -> dict[str, Any]:
     g = _graph(data)
     return {e.get("id"): e for e in g["nodes"] + g["edges"]}
@@ -155,7 +167,7 @@ def conflicts(cs: ChangeSet) -> list[dict]:
         eid = _element_id(item)
         if eid in seen:
             continue
-        if base.get(eid) != main.get(eid):
+        if not same_element(base.get(eid), main.get(eid)):
             seen.add(eid)
             out.append({"element_id": eid, "item_id": item.id, "base": base.get(eid), "main": main.get(eid)})
     return out
