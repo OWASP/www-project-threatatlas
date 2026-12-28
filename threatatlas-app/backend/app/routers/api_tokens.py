@@ -6,10 +6,10 @@ from typing import Literal
 
 import hashlib
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -37,9 +37,10 @@ McpScope = Literal["mcp:read", "mcp:propose", "mcp:write"]
 
 class ApiTokenCreate(BaseModel):
     name: str
-    # MCP permissions. Default: read + propose, so a token handed to an agent
-    # can never change a diagram without human review.
+    # Permissions, for both the REST API and MCP. Default: read + propose, so a
+    # token handed to an agent can never change a diagram without human review.
     mcp_scopes: list[McpScope] = ["mcp:read", "mcp:propose"]
+    expires_in_days: int | None = Field(default=90, ge=1, le=3650)  # null = never
 
 
 class ApiTokenRead(BaseModel):
@@ -95,6 +96,9 @@ def create_token(
         prefix=prefix,
         user_id=current_user.id,
         mcp_scopes=sorted(set(payload.mcp_scopes) | {"mcp:read"}),
+        expires_at=(
+            datetime.now(timezone.utc) + timedelta(days=payload.expires_in_days) if payload.expires_in_days else None
+        ),
     )
     db.add(row)
     db.commit()

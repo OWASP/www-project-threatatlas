@@ -302,6 +302,8 @@ def update_product(
 
     update_data = product.model_dump(exclude_unset=True)
     if update_data.get("agent_write_mode") not in (None, db_product.agent_write_mode):
+        if current_user.via_api_token:
+            raise PermissionDenied("Changing the agent write mode requires a signed-in user, not an API token")
         is_owner = db_product.user_id == current_user.id or any(
             c.user_id == current_user.id and c.role == "owner" for c in db_product.collaborators
         )

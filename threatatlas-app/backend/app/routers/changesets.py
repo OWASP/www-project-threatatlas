@@ -5,11 +5,10 @@ exposed over MCP, so an agent cannot approve its own proposals.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from app.auth.dependencies import get_current_user, security
+from app.auth.dependencies import get_current_user
 from app.database import get_db
 from app.models import ChangeSet, User as UserModel
 from app.routers.diagram_versions import check_diagram_access, check_diagram_edit
@@ -42,13 +41,10 @@ class MergeIn(BaseModel):
     resolutions: dict[str, str] = {}
 
 
-def human_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
-    current_user: UserModel = Depends(get_current_user),
-) -> UserModel:
+def human_user(current_user: UserModel = Depends(get_current_user)) -> UserModel:
     """Review/merge need an interactive login. Long-lived API tokens (ta_) are
     what agents and CI hold, so they can propose but never approve."""
-    if credentials.credentials.startswith("ta_"):
+    if current_user.via_api_token:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Reviewing requires a signed-in user, not an API token")
     return current_user
 

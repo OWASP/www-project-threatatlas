@@ -170,6 +170,7 @@ function ApiTokensSection() {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [allowDirect, setAllowDirect] = useState(false);
+  const [expiresDays, setExpiresDays] = useState('90');
   const [showCreate, setShowCreate] = useState(false);
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [revealedVisible, setRevealedVisible] = useState(false);
@@ -191,6 +192,7 @@ function ApiTokensSection() {
       const r = await apiTokensApi.create({
         name: newName.trim(),
         mcp_scopes: ['mcp:read', 'mcp:propose', ...(allowDirect ? ['mcp:write'] : [])],
+        expires_in_days: expiresDays ? Number(expiresDays) : null,
       });
       setRevealedToken(r.data.token);
       setRevealedVisible(true);
@@ -257,9 +259,22 @@ function ApiTokensSection() {
           <label className="flex items-start gap-2 text-xs text-muted-foreground">
             <input type="checkbox" className="mt-0.5" checked={allowDirect} onChange={e => setAllowDirect(e.target.checked)} />
             <span>
-              Allow direct MCP writes (<code>mcp:write</code>). Without it, an agent using this token can read and
-              propose changes for review, but can't change or delete anything itself.
+              Allow direct writes (<code>mcp:write</code>), over both the API and MCP. Without it, this token can read
+              and propose changes for review, but can't change or delete anything itself.
             </span>
+          </label>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            Expires after
+            <select
+              value={expiresDays}
+              onChange={e => setExpiresDays(e.target.value)}
+              className="h-7 rounded-md border bg-background px-2 text-xs text-foreground"
+            >
+              <option value="30">30 days</option>
+              <option value="90">90 days</option>
+              <option value="365">1 year</option>
+              <option value="">Never</option>
+            </select>
           </label>
           </div>
         )}
@@ -307,14 +322,18 @@ function ApiTokensSection() {
                     {token.prefix}…
                   </span>
                   <span className="ml-2 text-xs text-muted-foreground">
-                    {!token.mcp_scopes || token.mcp_scopes.includes('mcp:write') ? 'MCP: full access' : 'MCP: read + propose'}
+                    {!token.mcp_scopes || token.mcp_scopes.includes('mcp:write') ? 'Full access' : token.mcp_scopes.includes('mcp:propose') ? 'Read + propose' : 'Read only'}
                   </span>
                 </div>
                 <div className="text-xs text-muted-foreground shrink-0 text-right">
                   {token.last_used_at
                     ? <span>Last used {format(new Date(token.last_used_at), 'MMM d')}</span>
                     : <span className="italic">Never used</span>}
-                  <div>Created {format(new Date(token.created_at), 'MMM d, yyyy')}</div>
+                  <div>
+                    {!token.expires_at
+                      ? 'Never expires'
+                      : `${new Date(token.expires_at) < new Date() ? 'Expired' : 'Expires'} ${format(new Date(token.expires_at), 'MMM d, yyyy')}`}
+                  </div>
                 </div>
                 <button
                   onClick={() => handleRevoke(token.id, token.name)}

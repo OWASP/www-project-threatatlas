@@ -603,7 +603,7 @@ export const aiConversationsApi = {
 // API Tokens (machine-to-machine / CI access)
 export const apiTokensApi = {
   list: () => api.get('/api-tokens'),
-  create: (data: { name: string; mcp_scopes?: string[] }) => api.post('/api-tokens', data),
+  create: (data: { name: string; mcp_scopes?: string[]; expires_in_days?: number | null }) => api.post('/api-tokens', data),
   revoke: (id: number) => api.delete(`/api-tokens/${id}`),
 };
 

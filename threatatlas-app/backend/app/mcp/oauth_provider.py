@@ -32,7 +32,7 @@ from mcp.server.auth.provider import (
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl
 
-from app.auth.dependencies import ExpiredApiToken, resolve_user_from_bearer
+from app.auth.dependencies import ExpiredApiToken, api_token_scopes, resolve_user_from_bearer
 from app.auth.secrets import decrypt_secret, encrypt_secret
 from app.mcp.context import get_mcp_db_session
 from app.models.mcp_oauth import (
@@ -260,12 +260,9 @@ class ThreatAtlasOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCod
             return None
         if user is None:
             return None
-        scopes = ["mcp"]  # a signed-in browser session (JWT) acts as the user
-        if token.startswith("ta_"):
-            from app.models.api_token import ApiToken
-
-            api_row = db.query(ApiToken).filter(ApiToken.token_hash == _hash_token(token)).first()
-            scopes = list(api_row.mcp_scopes or ["mcp"]) if api_row else []
+        token_scopes = api_token_scopes(token, db)
+        # Not an API token: a signed-in browser session (JWT) acts as the user.
+        scopes = ["mcp"] if token_scopes is None else sorted(token_scopes)
         return AccessToken(
             token=token,
             client_id=LEGACY_CLIENT_ID,

@@ -22,6 +22,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from jose import JWTError
 from sqlalchemy.orm import Session
 
+from app.auth.dependencies import api_token_scopes
 from app.auth.jwt import decode_access_token
 from app.database import SessionLocal
 from app.models import User
@@ -179,6 +180,8 @@ async def diagram_presence(websocket: WebSocket, diagram_id: int) -> None:
     db = SessionLocal()
     try:
         user = _authenticate(token, db)
+        scopes = api_token_scopes(token, db)
+        token_may_write = scopes is None or "mcp:write" in scopes
     finally:
         db.close()
 
@@ -230,7 +233,7 @@ async def diagram_presence(websocket: WebSocket, diagram_id: int) -> None:
                 continue
             msg_type = data.get("type")
 
-            if msg_type in MUTATING_MESSAGE_TYPES and not _can_edit_diagram(user_id, diagram_id):
+            if msg_type in MUTATING_MESSAGE_TYPES and not (token_may_write and _can_edit_diagram(user_id, diagram_id)):
                 await websocket.send_json({"type": "error", "message": "read_only"})
                 continue
 

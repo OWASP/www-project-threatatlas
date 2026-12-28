@@ -10,6 +10,11 @@ class User(Base):
     """User account for authentication and authorization."""
 
     __tablename__ = "users"
+
+    # Not a column: set per request by get_current_user, so routes can refuse
+    # API tokens for actions that need a signed-in person.
+    via_api_token = False
+
     __table_args__ = (UniqueConstraint("ldap_provider", "ldap_dn", name="uq_users_ldap_identity"),)
 
     id = Column(Integer, primary_key=True, index=True)

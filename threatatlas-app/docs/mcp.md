@@ -50,7 +50,10 @@ Each MCP connection carries one or more permissions:
 | `mcp:write` | Direct changes: create/delete products and diagrams, create models and custom catalog entries, and the write tools on products set to direct writes |
 
 - **OAuth clients** choose on the consent screen. Read and propose are ticked; direct writes must be ticked on purpose.
-- **API tokens** default to read + propose. Tick "Allow direct MCP writes" when creating one to add `mcp:write`.
+- **API tokens** default to read + propose and expire after 90 days. Tick "Allow direct writes" when creating one to add `mcp:write`.
+  The same scopes apply when the token calls the REST API: `GET` needs `mcp:read`, opening a review branch needs `mcp:propose`,
+  every other write needs `mcp:write`. No API token can manage accounts, credentials or sign-in settings, change a product's
+  agent write mode, or approve and merge.
 - **Tokens from before scopes existed** (scope `mcp`, older API tokens, a browser session JWT) keep full access.
 
 A tool call without the permission it needs fails with a `403` naming the missing scope.
