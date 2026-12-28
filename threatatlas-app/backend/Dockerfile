@@ -20,7 +20,7 @@ COPY pyproject.toml pdm.lock* /app/
 RUN pdm config pypi.verify_ssl False
 
 # Install dependencies
-RUN pdm install --prod --no-lock --no-editable
+RUN pdm install --prod --frozen-lockfile --no-editable
 
 # Copy application code
 COPY . /app
