@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes are kept in sync with the in-app changelog (`threatatlas-app/frontend/src/data/changelog.json`).
 
+## [Unreleased]
+
+### Added
+
+- Review branches: changes proposed by AI agents are collected on a branch of the diagram instead of being applied. Preview them on the canvas, approve or reject each one with a note, resolve conflicts, and merge the approved ones as a single version. Agents can never approve or merge.
+- Agent write mode per product: agents propose changes for review by default. Owners and administrators can allow direct writes in the product settings.
+- Threat model a repository from your own agent: connect it over MCP and use the threat_model_repo prompt or the included agent skill. Proposals can carry a rationale and the files and lines they are based on, and the diagram shows which repository and commit it describes.
+- Settings → MCP: ready-to-copy setup for Claude Code, Codex and other clients, the agents that currently have access (revoke any of them), and a log of sign-ins and tool calls. The data agents send is not stored in the log.
+- Agent permissions: choose whether an agent or API token can read, propose changes, or write directly. New ones can read and propose unless you allow more.
+- CycloneDX TM-BOM import and export (experimental): bring a threat model in from the diagram import dialog, or download one from the diagram toolbar.
+- In-app User Guide covering diagrams, threats, integrations, MCP and administration.
+
+### Changed
+
+- Connecting an agent now opens an approval page inside ThreatAtlas and uses your existing session, so you no longer sign in a second time.
+- The built-in AI assistant sends its suggestions to a review branch when the product requires review.
+- API tokens now follow their permissions across the whole REST API, cannot manage accounts or credentials, and expire after 90 days unless you choose otherwise. Existing tokens keep read, propose and write access.
+- The default admin password must be changed at first sign-in, and password forms show which rules are still missing as you type.
+- A random SECRET_KEY is generated on first start when none is set. If you were running on the old default, everyone has to sign in again after upgrading. Stored credentials keep working, but re-enter them so they are encrypted with the new key.
+- JPG diagram export has a higher resolution and follows the light or dark theme.
+
+### Fixed
+
+- Saving a diagram from an outdated tab no longer overwrites newer changes. You choose whether to load the latest version or keep yours.
+- AI settings: temperature and maximum tokens are now applied, and a stored API key that cannot be decrypted shows a clear error.
+- Diagram elements can be dragged out of a trust boundary, including nested ones.
+- The Inspector no longer shows threats and mitigations from a previously selected element.
+- Threats and mitigations keep their order after you update an assessment or comment.
+- Building the backend Docker image works again with current PDM versions.
+
+## [0.9.1] - 2026-09-30
+
+### Added
+
+- MCP: new create_custom_framework tool creates a private threat-modeling framework, and create_component_template (administrators only) creates a custom component template optionally linked to knowledge-base threats and mitigations.
+
+### Changed
+
+- MCP diagram tools now validate diagram_data: nodes must use data.type of process, datastore, external or boundary, and edges must name sourceHandle and targetHandle, so assistants draw valid diagrams.
+
+### Fixed
+
+- Diagram zoom-out now works on large diagrams, and the zoom controls are visible in dark mode.
+- Diagram edit permissions are now enforced by the backend: version creation, restoration, and deletion require effective product edit permission, and every live collaboration change is re-checked so viewers, globally read-only users, and users demoted while connected cannot alter other clients' canvas.
+- Read-only diagrams: the editor now follows the effective edit permission returned by the API. Viewers can still inspect, export, view history, and see collaboration presence, while canvas changes, model management, threat and mitigation edits, version restores, imports, AI edits, and saves are blocked.
+- Packaged deployments now use the frontend's own origin for API, OIDC, and WebSocket requests by default through the built-in /api and /ws proxy, so no browser-facing backend port is needed. VITE_API_URL remains available as an opt-in override for a separate API origin.
+- Backend startup failure (KeyError during alembic upgrade head) caused by an incorrect parent revision in the LDAP authentication migration.
+- Browser tab title now shows OWASP ThreatAtlas.
+- Mitigation search now covers the complete catalogue: results are no longer limited to the first page of mitigations returned by the API.
+- Importing a component from the catalogue now keeps the links between threats and their mitigations, so imported mitigations appear under the correct threat instead of as unlinked controls.
+- Risk acceptance flow: the approver list is populated correctly when accepting a risk, and risk acceptance can be started from the diagram editor as well as from threat management.
+
 ## [0.9.0] - 2026-09-24
 
 ### Added
