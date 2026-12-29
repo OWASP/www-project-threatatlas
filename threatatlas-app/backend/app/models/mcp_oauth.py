@@ -39,7 +39,7 @@ class McpOAuthClient(Base):
 class McpPendingAuthorization(Base):
     """Bridges the SDK's /authorize handler to our first-party login/consent
     page — created by ThreatAtlasOAuthProvider.authorize(), consumed by
-    POST /oauth/consent. Short TTL, enforced on read."""
+    POST /api/mcp/authorizations/{id}. Short TTL, enforced on read."""
 
     __tablename__ = "mcp_pending_authorizations"
 
@@ -99,3 +99,26 @@ class McpRefreshToken(Base):
     expires_at = Column(DateTime(timezone=True), nullable=True)
     revoked = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class McpEvent(Base):
+    """One MCP tool call, sign-in or revocation, shown under Settings → MCP.
+
+    Call arguments are never stored: they can hold a whole threat model.
+    client_id and api_token_id are plain values, not foreign keys, so the
+    history outlives a revoked client or token.
+    """
+
+    __tablename__ = "mcp_events"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    client_id = Column(String(64), nullable=True)
+    api_token_id = Column(Integer, nullable=True)
+    client_name = Column(String(200), nullable=False)
+    action = Column(String(100), nullable=False)  # tool name, or signed_in / access_revoked
+    target = Column(String(300), nullable=True)
+    status = Column(String(10), nullable=False)  # ok / denied / error
+    error = Column(String(300), nullable=True)
+    duration_ms = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)

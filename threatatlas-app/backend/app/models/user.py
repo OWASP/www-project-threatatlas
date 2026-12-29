@@ -6,10 +6,19 @@ from sqlalchemy.dialects.postgresql import ENUM
 from app.database import Base
 
 
+# Hash of the documented first-login password, as inserted by migration 8e428cd957df.
+DEFAULT_ADMIN_PASSWORD_HASH = "$2b$12$2XyL.cXAztDr9zHr/buwue/gmeN5cpyI0OnDMYzObJLED5NGAumLy"
+
+
 class User(Base):
     """User account for authentication and authorization."""
 
     __tablename__ = "users"
+
+    # Not a column: set per request by get_current_user, so routes can refuse
+    # API tokens for actions that need a signed-in person.
+    via_api_token = False
+
     __table_args__ = (UniqueConstraint("ldap_provider", "ldap_dn", name="uq_users_ldap_identity"),)
 
     id = Column(Integer, primary_key=True, index=True)
@@ -36,6 +45,11 @@ class User(Base):
     invitation_used = relationship("Invitation", foreign_keys="Invitation.user_id", back_populates="user", uselist=False, cascade="all, delete-orphan")
     collaborations = relationship("ProductCollaborator", foreign_keys="ProductCollaborator.user_id", back_populates="user", cascade="all, delete-orphan")
     groups = relationship("Group", secondary="user_groups", back_populates="members", lazy="selectin")
+
+    @property
+    def must_change_password(self) -> bool:
+        """The password is still the published default, so anyone could be signed in."""
+        return self.hashed_password == DEFAULT_ADMIN_PASSWORD_HASH
 
     @property
     def effective_role(self) -> str:

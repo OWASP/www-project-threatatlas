@@ -577,6 +577,7 @@ interface AIChatSheetProps {
   newNodesSinceSave?: DiagramNodeRef[];
   onModelCreated?: (modelId: number, model: { id: number; name: string; framework_id: number; framework_name: string }) => void;
   onProposalApproved?: () => void;
+  onProposalFiled?: () => void;
   focusedNodeIds?: string[];
   focusedNodeLabels?: string[];
   onClearFocus?: () => void;
@@ -650,7 +651,7 @@ const SUGGESTIONS: { icon: React.ElementType; label: string; description: string
 export default function AIChatSheet({
   open, onOpenChange, diagramId, activeModelId, frameworkId,
   portalContainer, unanalyzedNodes = [], newNodesSinceSave = [],
-  onModelCreated, onProposalApproved,
+  onModelCreated, onProposalApproved, onProposalFiled,
   focusedNodeIds = [], focusedNodeLabels = [], onClearFocus,
 }: AIChatSheetProps) {
   const {
@@ -659,7 +660,7 @@ export default function AIChatSheet({
     effectiveModelId,
     sendMessage, selectConversation,
     createConversation, deleteConversation, approveProposal, dismissProposal, approveAll, stopStreaming,
-  } = useAIChat({ diagramId, activeModelId, frameworkId, onModelCreated, onProposalApproved });
+  } = useAIChat({ diagramId, activeModelId, frameworkId, onModelCreated, onProposalApproved, onProposalFiled });
 
   const [input, setInput] = useState('');
   const [deleteDialogConvId, setDeleteDialogConvId] = useState<number | null>(null);

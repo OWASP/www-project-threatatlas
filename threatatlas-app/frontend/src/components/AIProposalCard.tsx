@@ -34,6 +34,7 @@ export default function AIProposalCard({ proposal, messageId, onApprove, onDismi
   const isRiskUpdate = proposal.type === 'update_risk';
   const isApproved = proposal.status === 'approved';
   const isDismissed = proposal.status === 'dismissed';
+  const isFiled = proposal.status === 'filed';
   const isPending = proposal.status === 'pending';
 
   const getColors = () => {
@@ -257,6 +258,13 @@ export default function AIProposalCard({ proposal, messageId, onApprove, onDismi
         <div className="flex items-center gap-1.5 px-3.5 pb-3 text-xs font-medium" style={labelColor}>
           <CheckCircle2 className="h-3.5 w-3.5" />
           {isRiskUpdate ? 'Risk score applied' : isCreateModel ? 'Threat model created' : isKbSuggestion ? 'Added to KB & diagram' : isRemoval ? 'Removed from diagram' : 'Added to diagram'}
+        </div>
+      )}
+
+      {isFiled && (
+        <div className="flex items-center gap-1.5 px-3.5 pb-3 text-xs font-medium text-muted-foreground">
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          Sent for review: approve and merge it in Review
         </div>
       )}
 

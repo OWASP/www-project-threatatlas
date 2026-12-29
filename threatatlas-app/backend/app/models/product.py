@@ -30,6 +30,8 @@ class Product(Base):
     jira_project_key = Column(String(50), nullable=True)
     reviewer = Column(String(500), nullable=True)
     contributors = Column(Text, nullable=True)
+    # MCP agents: "propose" routes writes through a reviewable branch; "direct" writes immediately.
+    agent_write_mode = Column(String(20), nullable=False, default="propose", server_default="propose")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

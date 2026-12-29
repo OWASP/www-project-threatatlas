@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { rememberPage } from '@/lib/returnTo';
 
 export function resolveApiBaseUrl(
   configuredUrl: string | undefined,
@@ -50,6 +51,7 @@ api.interceptors.response.use(
   (error) => {
     if (error.response?.status === 401) {
       localStorage.removeItem('token');
+      rememberPage();
       window.location.href = '/login';
     }
     return Promise.reject(error);
@@ -254,6 +256,7 @@ export interface ProductInput {
   owner_email?: string | null;
   reviewer?: string | null;
   contributors?: string | null;
+  agent_write_mode?: 'propose' | 'direct';
 }
 
 export const productsApi = {
@@ -321,7 +324,7 @@ export const diagramsApi = {
   list: (params?: { product_id?: number }) => api.get('/diagrams', { params }),
   get: (id: number) => api.get(`/diagrams/${id}`),
   create: (data: { product_id: number; name: string; description?: string; diagram_data?: any }) => api.post('/diagrams', data),
-  update: (id: number, data: { name?: string; description?: string; diagram_data?: any; auto_version?: boolean; version_comment?: string }) => api.put(`/diagrams/${id}`, data),
+  update: (id: number, data: { name?: string; description?: string; diagram_data?: any; auto_version?: boolean; version_comment?: string; base_rev?: string }) => api.put(`/diagrams/${id}`, data),
   delete: (id: number) => api.delete(`/diagrams/${id}`),
 };
 
@@ -333,6 +336,72 @@ export const diagramVersionsApi = {
   restore: (diagramId: number, versionNumber: number) => api.post(`/diagram-versions/${diagramId}/versions/${versionNumber}/restore`),
   compare: (diagramId: number, fromVersion: number, toVersion: number) => api.get(`/diagram-versions/${diagramId}/versions/compare`, { params: { from_version: fromVersion, to_version: toVersion } }),
   delete: (diagramId: number, versionNumber: number) => api.delete(`/diagram-versions/${diagramId}/versions/${versionNumber}`),
+};
+
+// Review branches (changesets)
+export type ChangeSetStatus = 'open' | 'merged' | 'closed';
+export type ChangeItemStatus = 'pending' | 'approved' | 'rejected' | 'applied' | 'failed';
+
+export interface ChangeSetSummary {
+  id: number;
+  diagram_id: number;
+  name: string;
+  summary: string | null;
+  status: ChangeSetStatus;
+  base_version: number;
+  author_id: number;
+  author_name: string;
+  agent_name: string | null;
+  source_repo_url: string | null;
+  source_commit: string | null;
+  merged_version: number | null;
+  merged_at: string | null;
+  created_at: string;
+  counts: Partial<Record<ChangeItemStatus, number>>;
+}
+
+export interface ChangeItem {
+  id: number;
+  op: string;
+  payload: Record<string, any>;
+  rationale: string | null;
+  evidence: { path: string; line?: number; note?: string }[] | null;
+  status: ChangeItemStatus;
+  review_note: string | null;
+  reviewer_name: string | null;
+  reviewed_at: string | null;
+  result_id: number | null;
+  error: string | null;
+  /** Threats and mitigations deleted along with the element, for delete items. */
+  also_removes?: { threats: number; mitigations: number } | null;
+}
+
+export interface ChangeConflict {
+  element_id: string;
+  item_id: number;
+  base: any;
+  main: any;
+}
+
+export interface ChangeSet extends ChangeSetSummary {
+  items: ChangeItem[];
+  conflicts: ChangeConflict[];
+}
+
+export const changesetsApi = {
+  list: (diagramId: number, status_filter?: ChangeSetStatus) =>
+    api.get<ChangeSetSummary[]>(`/diagrams/${diagramId}/changesets`, { params: { status_filter } }),
+  get: (diagramId: number, id: number) => api.get<ChangeSet>(`/diagrams/${diagramId}/changesets/${id}`),
+  preview: (diagramId: number, id: number) =>
+    api.get<{ nodes: any[]; edges: any[] }>(`/diagrams/${diagramId}/changesets/${id}/preview`),
+  review: (diagramId: number, id: number, data: { item_ids?: number[]; decision: 'approved' | 'rejected' | 'pending'; note?: string }) =>
+    api.post(`/diagrams/${diagramId}/changesets/${id}/review`, data),
+  merge: (diagramId: number, id: number, resolutions?: Record<string, 'branch' | 'main'>) =>
+    api.post<{ applied: number; failed: number; version: number; status: ChangeSetStatus; changeset: ChangeSet }>(
+      `/diagrams/${diagramId}/changesets/${id}/merge`, { resolutions }),
+  close: (diagramId: number, id: number) => api.post(`/diagrams/${diagramId}/changesets/${id}/close`),
+  create: (diagramId: number, data: { name: string; summary?: string; items: any[] }) =>
+    api.post(`/diagrams/${diagramId}/changesets`, data),
 };
 
 // Model API
@@ -538,8 +607,51 @@ export const aiConversationsApi = {
 // API Tokens (machine-to-machine / CI access)
 export const apiTokensApi = {
   list: () => api.get('/api-tokens'),
-  create: (data: { name: string }) => api.post('/api-tokens', data),
+  create: (data: { name: string; mcp_scopes?: string[]; expires_in_days?: number | null }) => api.post('/api-tokens', data),
   revoke: (id: number) => api.delete(`/api-tokens/${id}`),
+};
+
+// MCP (Settings → MCP)
+export interface McpSession {
+  kind: 'oauth' | 'token';
+  key: string;
+  user_id: number;
+  user_name: string;
+  client_name: string;
+  scopes: string[];
+  signed_in_at: string | null;
+  last_used_at: string | null;
+  expires_at: string | null;
+}
+
+export interface McpEvent {
+  id: number;
+  user_name: string | null;
+  client_name: string;
+  action: string;
+  target: string | null;
+  status: 'ok' | 'denied' | 'error';
+  error: string | null;
+  duration_ms: number | null;
+  created_at: string;
+}
+
+export interface McpAuthorization {
+  client_name: string;
+  redirect_to: string;
+  scopes: string[];
+}
+
+export const mcpApi = {
+  authorization: (req: string) => api.get<McpAuthorization>(`/mcp/authorizations/${encodeURIComponent(req)}`),
+  decide: (req: string, approve: boolean, scopes: string[]) =>
+    api.post<{ redirect_url: string }>(`/mcp/authorizations/${encodeURIComponent(req)}`, { approve, scopes }),
+  config: () => api.get<{ endpoint: string }>('/mcp/config'),
+  sessions: (everyone: boolean) => api.get<McpSession[]>('/mcp/sessions', { params: { everyone } }),
+  revoke: (s: McpSession) =>
+    api.delete(`/mcp/sessions/${s.kind}/${encodeURIComponent(s.key)}`, { params: { user_id: s.user_id } }),
+  activity: (everyone: boolean, limit: number, beforeId?: number) =>
+    api.get<McpEvent[]>('/mcp/activity', { params: { everyone, limit, before_id: beforeId } }),
 };
 
 // JIRA Integration

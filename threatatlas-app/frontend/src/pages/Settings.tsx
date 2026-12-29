@@ -1,14 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { Users, Bot, Webhook, Copy, Check, Plus, Trash2, Eye, EyeOff, KeyRound, FilePlus, ShieldCheck, GitCommit, Loader2, ExternalLink, Terminal } from 'lucide-react';
+import { Users, Bot, Webhook, Copy, Check, Plus, Trash2, Eye, EyeOff, KeyRound, FilePlus, ShieldCheck, GitCommit, Loader2, ExternalLink, Terminal, Plug } from 'lucide-react';
 import UserManagement from '@/pages/UserManagement';
 import AIConfigTab from '@/components/AIConfigTab';
 import AuditTerminal from '@/components/AuditTerminal';
 import SsoProvidersSection from '@/components/SsoProvidersSection';
 import LdapProvidersSection from '@/components/LdapProvidersSection';
 import ScimTokensSection from '@/components/ScimTokensSection';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import McpTab from '@/components/McpTab';
+import { CodeBlock, CopyButton, SectionHeader } from '@/components/SettingsParts';
+import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,13 +20,10 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { API_BASE_URL, apiTokensApi, jiraApi } from '@/lib/api';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
-import { useTheme } from 'next-themes';
-import SyntaxHighlighter from 'react-syntax-highlighter';
-import { atomOneDark, atomOneLight } from 'react-syntax-highlighter/dist/esm/styles/hljs';
 
 // ── Settings sidebar nav ──────────────────────────────────────────────────────
 
-type SettingsSection = 'team' | 'sso' | 'ai' | 'audit' | 'integrations';
+type SettingsSection = 'team' | 'sso' | 'ai' | 'audit' | 'integrations' | 'mcp';
 
 interface NavItem { id: SettingsSection; label: string; icon: React.ElementType; adminOnly?: boolean; description?: string; }
 
@@ -33,31 +32,9 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'sso',          label: 'SSO & SCIM',    icon: ShieldCheck, adminOnly: true, description: 'Single sign-on & provisioning' },
   { id: 'ai',           label: 'AI Model',      icon: Bot,     adminOnly: true, description: 'LLM configuration' },
   { id: 'integrations', label: 'Integrations',  icon: Webhook,  description: 'API tokens, JIRA, CI/CD' },
+  { id: 'mcp',          label: 'MCP',           icon: Plug,     description: 'Connect agents, active sessions, activity' },
   { id: 'audit',        label: 'Audit Log',     icon: Terminal, adminOnly: true, description: 'System activity log' },
 ];
-
-/** Consistent card header: icon tile, title, description and an optional right-side slot. */
-function SectionHeader({ icon, title, description, badge, action }: {
-  icon: React.ReactNode; title: string; description?: React.ReactNode; badge?: React.ReactNode; action?: React.ReactNode;
-}) {
-  return (
-    <CardHeader className="border-b pb-4">
-      <div className="flex items-start gap-3">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border bg-background text-foreground shadow-xs">
-          {icon}
-        </div>
-        <div className="min-w-0 flex-1">
-          <CardTitle className="flex items-center gap-2 text-base">
-            {title}
-            {badge}
-          </CardTitle>
-          {description && <CardDescription className="mt-1">{description}</CardDescription>}
-        </div>
-        {action && <div className="shrink-0">{action}</div>}
-      </div>
-    </CardHeader>
-  );
-}
 
 export default function Settings() {
   const { isAdmin } = useAuth();
@@ -93,72 +70,10 @@ export default function Settings() {
           )}
           {isAdmin && <TabsContent value="ai"><AIConfigTab /></TabsContent>}
           <TabsContent value="integrations"><IntegrationsTab /></TabsContent>
+          <TabsContent value="mcp"><McpTab /></TabsContent>
           {isAdmin && <TabsContent value="audit"><AuditTerminal height={600} /></TabsContent>}
         </div>
       </Tabs>
-    </div>
-  );
-}
-
-// ── Copy-to-clipboard helper ──────────────────────────────────────────────────
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  const handleCopy = () => {
-    navigator.clipboard.writeText(text).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    });
-  };
-  return (
-    <button
-      onClick={handleCopy}
-      className="ml-2 p-1 rounded hover:bg-muted transition-colors text-muted-foreground hover:text-foreground"
-      title="Copy"
-    >
-      {copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
-    </button>
-  );
-}
-
-function CodeBlock({ code, language = '' }: { code: string; language?: string }) {
-  const { resolvedTheme } = useTheme();
-  const isDark = resolvedTheme === 'dark';
-
-  // Map our language keys to hljs language identifiers
-  const langMap: Record<string, string> = {
-    bash: 'bash', shell: 'bash', yaml: 'yaml', yml: 'yaml',
-    json: 'json', groovy: 'groovy', javascript: 'javascript',
-  };
-  const hlLang = langMap[language.toLowerCase()] || 'plaintext';
-
-  return (
-    <div className="relative rounded-lg border border-border/60 overflow-hidden">
-      <div className="flex items-center justify-between px-3 py-1.5 border-b border-border/40"
-        style={{ backgroundColor: isDark ? '#282c34' : '#f5f5f5' }}>
-        {language && (
-          <span className="text-[10px] font-mono uppercase tracking-wider"
-            style={{ color: isDark ? '#abb2bf' : '#666' }}>
-            {language}
-          </span>
-        )}
-        <CopyButton text={code} />
-      </div>
-      <SyntaxHighlighter
-        language={hlLang}
-        style={isDark ? atomOneDark : atomOneLight}
-        customStyle={{
-          margin: 0,
-          padding: '1rem',
-          fontSize: '0.75rem',
-          lineHeight: '1.6',
-          borderRadius: 0,
-          background: isDark ? '#282c34' : '#fafafa',
-        }}
-        wrapLongLines={false}
-        showLineNumbers={false}
-      >
-        {code}
-      </SyntaxHighlighter>
     </div>
   );
 }
@@ -169,6 +84,8 @@ function ApiTokensSection() {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
+  const [allowDirect, setAllowDirect] = useState(false);
+  const [expiresDays, setExpiresDays] = useState('90');
   const [showCreate, setShowCreate] = useState(false);
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [revealedVisible, setRevealedVisible] = useState(false);
@@ -187,10 +104,15 @@ function ApiTokensSection() {
     if (!newName.trim()) return;
     setCreating(true);
     try {
-      const r = await apiTokensApi.create({ name: newName.trim() });
+      const r = await apiTokensApi.create({
+        name: newName.trim(),
+        mcp_scopes: ['mcp:read', 'mcp:propose', ...(allowDirect ? ['mcp:write'] : [])],
+        expires_in_days: expiresDays ? Number(expiresDays) : null,
+      });
       setRevealedToken(r.data.token);
       setRevealedVisible(true);
       setNewName('');
+      setAllowDirect(false);
       setShowCreate(false);
       loadTokens();
     } catch {
@@ -232,7 +154,8 @@ function ApiTokensSection() {
       <CardContent className="space-y-4">
         {/* New token form */}
         {showCreate && (
-          <div className="flex gap-2 items-center p-3 rounded-lg border bg-muted/30">
+          <div className="space-y-2 p-3 rounded-lg border bg-muted/30">
+          <div className="flex gap-2 items-center">
             <Input
               placeholder="Token name (e.g. github-actions-prod)"
               value={newName}
@@ -244,9 +167,30 @@ function ApiTokensSection() {
             <Button size="sm" className="h-8 shrink-0" onClick={handleCreate} disabled={creating || !newName.trim()}>
               {creating ? 'Creating…' : 'Create'}
             </Button>
-            <Button size="sm" variant="ghost" className="h-8 shrink-0" onClick={() => { setShowCreate(false); setNewName(''); }}>
+            <Button size="sm" variant="ghost" className="h-8 shrink-0" onClick={() => { setShowCreate(false); setNewName(''); setAllowDirect(false); }}>
               Cancel
             </Button>
+          </div>
+          <label className="flex items-start gap-2 text-xs text-muted-foreground">
+            <input type="checkbox" className="mt-0.5" checked={allowDirect} onChange={e => setAllowDirect(e.target.checked)} />
+            <span>
+              Allow direct writes (<code>mcp:write</code>), over both the API and MCP. Without it, this token can read
+              and propose changes for review, but can't change or delete anything itself.
+            </span>
+          </label>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            Expires after
+            <select
+              value={expiresDays}
+              onChange={e => setExpiresDays(e.target.value)}
+              className="h-7 rounded-md border bg-background px-2 text-xs text-foreground"
+            >
+              <option value="30">30 days</option>
+              <option value="90">90 days</option>
+              <option value="365">1 year</option>
+              <option value="">Never</option>
+            </select>
+          </label>
           </div>
         )}
 
@@ -292,12 +236,19 @@ function ApiTokensSection() {
                   <span className="ml-2 font-mono text-xs text-muted-foreground bg-muted px-1.5 py-0.5 rounded">
                     {token.prefix}…
                   </span>
+                  <span className="ml-2 text-xs text-muted-foreground">
+                    {!token.mcp_scopes || token.mcp_scopes.includes('mcp:write') ? 'Full access' : token.mcp_scopes.includes('mcp:propose') ? 'Read + propose' : 'Read only'}
+                  </span>
                 </div>
                 <div className="text-xs text-muted-foreground shrink-0 text-right">
                   {token.last_used_at
                     ? <span>Last used {format(new Date(token.last_used_at), 'MMM d')}</span>
                     : <span className="italic">Never used</span>}
-                  <div>Created {format(new Date(token.created_at), 'MMM d, yyyy')}</div>
+                  <div>
+                    {!token.expires_at
+                      ? 'Never expires'
+                      : `${new Date(token.expires_at) < new Date() ? 'Expired' : 'Expires'} ${format(new Date(token.expires_at), 'MMM d, yyyy')}`}
+                  </div>
                 </div>
                 <button
                   onClick={() => handleRevoke(token.id, token.name)}

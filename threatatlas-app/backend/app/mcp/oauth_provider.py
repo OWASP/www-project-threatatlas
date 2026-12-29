@@ -1,7 +1,7 @@
 """ThreatAtlasOAuthProvider — implements the mcp SDK's
 OAuthAuthorizationServerProvider Protocol, backing the browser-login OAuth
-2.1 flow for the /mcp server. See app/routers/mcp_oauth_ui.py for the
-first-party login/consent page this delegates to via `authorize()`.
+2.1 flow for the /mcp server. See app/routers/mcp_sessions.py for the
+approval endpoints this delegates to via `authorize()`.
 
 Every method reads the per-request DB session via get_mcp_db_session()
 (app/mcp/context.py) rather than opening its own SessionLocal() — these
@@ -32,8 +32,9 @@ from mcp.server.auth.provider import (
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import AnyUrl
 
-from app.auth.dependencies import ExpiredApiToken, resolve_user_from_bearer
+from app.auth.dependencies import ExpiredApiToken, api_token_scopes, resolve_user_from_bearer
 from app.auth.secrets import decrypt_secret, encrypt_secret
+from app.config import settings
 from app.mcp.context import get_mcp_db_session
 from app.models.mcp_oauth import (
     McpAccessToken,
@@ -42,6 +43,7 @@ from app.models.mcp_oauth import (
     McpPendingAuthorization,
     McpRefreshToken,
 )
+from app.services.mcp_activity import oauth_client_name, record
 
 ACCESS_TOKEN_TTL = timedelta(hours=1)
 REFRESH_TOKEN_TTL = timedelta(days=30)
@@ -114,7 +116,8 @@ class ThreatAtlasOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCod
         )
         db.add(pending)
         db.commit()
-        return construct_redirect_uri("/oauth/login", req=pending.id)
+        # The web app asks the signed-in person (frontend/src/pages/ConnectAgent.tsx).
+        return construct_redirect_uri(f"{settings.frontend_url.rstrip('/')}/connect", req=pending.id)
 
     async def load_authorization_code(
         self, client: OAuthClientInformationFull, authorization_code: str
@@ -167,6 +170,10 @@ class ThreatAtlasOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCod
             )
         )
         db.commit()
+        record(
+            db, "signed_in", user_id=int(authorization_code.subject),
+            client_id=client.client_id, client_name=oauth_client_name(db, client.client_id),
+        )
 
         return OAuthToken(
             access_token=access_token,
@@ -201,6 +208,8 @@ class ThreatAtlasOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCod
         row = db.query(McpRefreshToken).filter(McpRefreshToken.token_hash == _hash_token(refresh_token.token)).first()
         if row is None or row.revoked:
             raise TokenError(error="invalid_grant", error_description="refresh token no longer valid")
+        # A refresh may narrow the grant, never widen it.
+        scopes = [sc for sc in (scopes or row.scopes) if sc in set(row.scopes)] or list(row.scopes)
         # Rotate: revoke the used refresh token, mint a fresh pair.
         row.revoked = True
 
@@ -258,10 +267,13 @@ class ThreatAtlasOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCod
             return None
         if user is None:
             return None
+        token_scopes = api_token_scopes(token, db)
+        # Not an API token: a signed-in browser session (JWT) acts as the user.
+        scopes = ["mcp"] if token_scopes is None else sorted(token_scopes)
         return AccessToken(
             token=token,
             client_id=LEGACY_CLIENT_ID,
-            scopes=["mcp"],
+            scopes=scopes,
             expires_at=None,
             subject=str(user.id),
         )

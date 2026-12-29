@@ -18,16 +18,19 @@ export interface CollabCursor {
 interface UseCollaborationResult {
   users: CollabUser[];
   cursors: CollabCursor[];
-  notifyDiagramSaved: () => void;
+  /** `base` is the graph_rev the save started from, `rev` the one it produced. */
+  notifyDiagramSaved: (base: string | null, rev: string) => void;
   sendCursorMove: (x: number, y: number) => void;
-  sendDiagramSync: (nodes: any[], edges: any[]) => void;
+  sendDiagramSync: (nodes: any[], edges: any[], rev: string | null, force?: boolean) => void;
 }
 
 interface UseCollaborationOptions {
   diagramId: number | null;
   enabled: boolean;
-  onRemoteSync?: (nodes: any[], edges: any[]) => void;
-  onRemoteSave?: (userName: string) => void;
+  onRemoteSync?: (nodes: any[], edges: any[], rev: string | null, userId: number) => void;
+  onRemoteSave?: (save: { userName: string; userId: number; base: string | null; rev: string | null }) => void;
+  onChangesetUpdated?: (changesetId: number) => void;
+  onChangesetMerged?: (changesetId: number) => void;
 }
 
 const MAX_RETRIES = 5;
@@ -41,11 +44,17 @@ export function useCollaboration({
   enabled,
   onRemoteSync,
   onRemoteSave,
+  onChangesetUpdated,
+  onChangesetMerged,
 }: UseCollaborationOptions): UseCollaborationResult {
   const [users, setUsers] = useState<CollabUser[]>([]);
   const [cursors, setCursors] = useState<CollabCursor[]>([]);
   const onRemoteSaveRef = useRef(onRemoteSave);
   onRemoteSaveRef.current = onRemoteSave;
+  const onChangesetUpdatedRef = useRef(onChangesetUpdated);
+  onChangesetUpdatedRef.current = onChangesetUpdated;
+  const onChangesetMergedRef = useRef(onChangesetMerged);
+  onChangesetMergedRef.current = onChangesetMerged;
 
   const wsRef = useRef<WebSocket | null>(null);
   const retryCountRef = useRef(0);
@@ -120,7 +129,13 @@ export function useCollaboration({
               setCursors((prev) => prev.filter((c) => c.user_id !== (msg.user as CollabUser).user_id));
               break;
             case 'diagram_updated':
-              try { onRemoteSaveRef.current?.(msg.user_name as string); } catch (e) { console.error('[collab] onRemoteSave error', e); }
+              try { onRemoteSaveRef.current?.({ userName: msg.user_name, userId: msg.user_id, base: msg.base ?? null, rev: msg.rev ?? null }); } catch (e) { console.error('[collab] onRemoteSave error', e); }
+              break;
+            case 'changeset_updated':
+              onChangesetUpdatedRef.current?.(msg.changeset_id as number);
+              break;
+            case 'diagram_saved':
+              if (msg.source === 'changeset_merge') onChangesetMergedRef.current?.(msg.changeset_id as number);
               break;
             case 'cursor_update':
               setCursors((prev) => {
@@ -129,7 +144,7 @@ export function useCollaboration({
               });
               break;
             case 'diagram_sync':
-              try { onRemoteSyncRef.current?.(msg.nodes, msg.edges); } catch (e) { console.error('[collab] onRemoteSync error', e); }
+              try { onRemoteSyncRef.current?.(msg.nodes, msg.edges, msg.rev ?? null, msg.user_id); } catch (e) { console.error('[collab] onRemoteSync error', e); }
               break;
             case 'error':
               console.warn('[collab] server error:', msg.message);
@@ -191,9 +206,9 @@ export function useCollaboration({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [diagramId, enabled]);
 
-  const notifyDiagramSaved = useCallback(() => {
+  const notifyDiagramSaved = useCallback((base: string | null, rev: string) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'diagram_saved' }));
+      wsRef.current.send(JSON.stringify({ type: 'diagram_saved', base, rev }));
     }
   }, []);
 
@@ -206,12 +221,12 @@ export function useCollaboration({
     }
   }, []);
 
-  const sendDiagramSync = useCallback((nodes: any[], edges: any[]) => {
+  const sendDiagramSync = useCallback((nodes: any[], edges: any[], rev: string | null, force = false) => {
     const now = Date.now();
-    if (now - lastSyncSendRef.current < SYNC_THROTTLE_MS) return;
+    if (!force && now - lastSyncSendRef.current < SYNC_THROTTLE_MS) return;
     lastSyncSendRef.current = now;
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'diagram_sync', nodes, edges }));
+      wsRef.current.send(JSON.stringify({ type: 'diagram_sync', nodes, edges, rev }));
     }
   }, []);
 

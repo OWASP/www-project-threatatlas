@@ -1,5 +1,108 @@
 [
   {
+    "version": "0.9.2",
+    "date": "2026-12-29",
+    "tag": "feature",
+    "entries": [
+      {
+        "type": "added",
+        "text": "Review branches: changes proposed by AI agents are collected on a branch of the diagram instead of being applied. Preview them on the canvas, approve or reject each one with a note, resolve conflicts, and merge the approved ones as a single version. Agents can never approve or merge."
+      },
+      {
+        "type": "added",
+        "text": "Agent write mode per product: agents propose changes for review by default. Owners and administrators can allow direct writes in the product settings."
+      },
+      {
+        "type": "added",
+        "text": "Threat model a repository from your own agent: connect it over MCP and use the threat_model_repo prompt or the included agent skill. Proposals can carry a rationale and the files and lines they are based on, and the diagram shows which repository and commit it describes."
+      },
+      {
+        "type": "added",
+        "text": "Settings → MCP: ready-to-copy setup for Claude Code, Codex and other clients, the agents that currently have access (revoke any of them), and a log of sign-ins and tool calls. The data agents send is not stored in the log."
+      },
+      {
+        "type": "added",
+        "text": "Agent permissions: choose whether an agent or API token can read, propose changes, or write directly. New ones can read and propose unless you allow more."
+      },
+      {
+        "type": "added",
+        "text": "CycloneDX TM-BOM import and export (experimental): bring a threat model in from the diagram import dialog, or download one from the diagram toolbar."
+      },
+      {
+        "type": "added",
+        "text": "In-app User Guide covering diagrams, threats, integrations, MCP and administration."
+      },
+      {
+        "type": "improved",
+        "text": "Connecting an agent now opens an approval page inside ThreatAtlas and uses your existing session, so you no longer sign in a second time."
+      },
+      {
+        "type": "improved",
+        "text": "The built-in AI assistant sends its suggestions to a review branch when the product requires review."
+      },
+      {
+        "type": "improved",
+        "text": "API tokens now follow their permissions across the whole REST API, cannot manage accounts or credentials, and expire after 90 days unless you choose otherwise. Existing tokens keep read, propose and write access."
+      },
+      {
+        "type": "improved",
+        "text": "The default admin password must be changed at first sign-in, and password forms show which rules are still missing as you type."
+      },
+      {
+        "type": "improved",
+        "text": "A random SECRET_KEY is generated on first start when none is set. If you were running on the old default, everyone has to sign in again after upgrading. Stored credentials keep working, but re-enter them so they are encrypted with the new key."
+      },
+      {
+        "type": "improved",
+        "text": "JPG diagram export has a higher resolution and follows the light or dark theme."
+      },
+      {
+        "type": "improved",
+        "text": "Diagram editor toolbar: model actions, view options, and import and export are now grouped into menus, and details hide as the window gets narrower, so buttons no longer overlap."
+      },
+      {
+        "type": "improved",
+        "text": "The right panel in the diagram editor opens when you select an element or start the AI chat, and closes when nothing is selected."
+      },
+      {
+        "type": "improved",
+        "text": "The theme switch (light, system, dark) moved from the account menu to the top bar, next to the notification bell."
+      },
+      {
+        "type": "improved",
+        "text": "The overview map was removed from the diagram editor. Use View → Fit to screen to see the whole diagram."
+      },
+      {
+        "type": "fixed",
+        "text": "Saving a diagram from an outdated tab no longer overwrites newer changes. You choose whether to load the latest version or keep yours."
+      },
+      {
+        "type": "fixed",
+        "text": "AI settings: temperature and maximum tokens are now applied, and a stored API key that cannot be decrypted shows a clear error."
+      },
+      {
+        "type": "fixed",
+        "text": "Diagram elements can be dragged out of a trust boundary, including nested ones."
+      },
+      {
+        "type": "fixed",
+        "text": "The Inspector no longer shows threats and mitigations from a previously selected element."
+      },
+      {
+        "type": "fixed",
+        "text": "Threats and mitigations keep their order after you update an assessment or comment."
+      },
+      {
+        "type": "fixed",
+        "text": "Building the backend Docker image works again with current PDM versions."
+      },
+      {
+        "type": "fixed",
+        "text": "Diagrams no longer open with an element already selected from the last save, and a collaborator's selection no longer replaces yours."
+      }
+    ]
+  },
+  {
     "version": "0.9.1",
     "date": "2026-09-30",
     "tag": "patch",

@@ -6,7 +6,7 @@ from app.database import get_db
 from app.models import AIConfig as AIConfigModel, User as UserModel
 from app.models.ai import AIConversation, AIMessage
 from app.schemas.ai import AIConfigCreate, AIConfigResponse, AIConfigUpdate
-from app.ai.encryption import decrypt_api_key, encrypt_api_key, mask_api_key
+from app.ai.encryption import DecryptionError, decrypt_api_key, encrypt_api_key, mask_api_key
 from app.auth.dependencies import get_current_user
 from app.auth.permissions import require_admin
 
@@ -14,12 +14,16 @@ router = APIRouter(prefix="/ai-config", tags=["ai-config"])
 
 
 def _to_response(cfg: AIConfigModel) -> AIConfigResponse:
-    plaintext = decrypt_api_key(cfg.api_key_encrypted)
+    try:
+        masked = mask_api_key(decrypt_api_key(cfg.api_key_encrypted))
+    except DecryptionError:
+        # Don't 500 (it would lock the admin out of the settings page): flag it so the key is re-entered.
+        masked = "(unreadable - re-enter key)"
     return AIConfigResponse(
         id=cfg.id,
         provider=cfg.provider,
         model_name=cfg.model_name,
-        api_key_masked=mask_api_key(plaintext),
+        api_key_masked=masked,
         base_url=cfg.base_url,
         temperature=cfg.temperature,
         max_tokens=cfg.max_tokens,

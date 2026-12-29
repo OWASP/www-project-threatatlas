@@ -51,8 +51,11 @@ def tool_error_text(result: dict) -> str:
 
 # ── Fixture data helpers ────────────────────────────────────────────────────
 
-def _create_product(db: Session, owner: User, name: str = "Test Product", is_public: bool = False) -> Product:
-    product = Product(user_id=owner.id, name=name, description="desc", is_public=is_public)
+def _create_product(
+    db: Session, owner: User, name: str = "Test Product", is_public: bool = False, agent_write_mode: str = "direct"
+) -> Product:
+    # Existing tests exercise direct writes; review-mode behaviour lives in test_mcp_review.py.
+    product = Product(user_id=owner.id, name=name, description="desc", is_public=is_public, agent_write_mode=agent_write_mode)
     db.add(product)
     db.flush()
     return product
@@ -166,6 +169,12 @@ def test_valid_token_lists_all_tools(client: TestClient, admin_headers: dict):
         "add_mitigation_to_diagram",
         "update_diagram_mitigation_status",
         "create_custom_mitigation",
+        "propose_changes",
+        "list_branches",
+        "get_branch",
+        "withdraw_proposals",
+        "list_diagram_versions",
+        "link_source",
         "remove_mitigation_from_diagram",
         "list_component_templates",
         "create_component_template",

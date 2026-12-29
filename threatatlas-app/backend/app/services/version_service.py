@@ -25,7 +25,8 @@ class VersionService:
     def create_version(
         db: Session,
         diagram: Diagram,
-        comment: Optional[str] = None
+        comment: Optional[str] = None,
+        commit: bool = True,
     ) -> DiagramVersion:
         """
         Create a new version snapshot of the diagram.
@@ -34,6 +35,7 @@ class VersionService:
             db: Database session
             diagram: Diagram to snapshot
             comment: Optional comment about this version
+            commit: False to leave the commit (and any row lock) to the caller
 
         Returns:
             Created DiagramVersion
@@ -92,7 +94,10 @@ class VersionService:
         # Update diagram's current version
         diagram.current_version = new_version_number
 
-        db.commit()
+        if commit:
+            db.commit()
+        else:
+            db.flush()
         db.refresh(version)
 
         return version

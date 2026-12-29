@@ -8,6 +8,8 @@ interface User {
   full_name: string | null;
   is_active: boolean;
   role: 'admin' | 'standard' | 'read_only';
+  /** Still on the published default password; the API refuses everything else until it changes. */
+  must_change_password?: boolean;
   created_at: string;
 }
 

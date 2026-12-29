@@ -12,11 +12,11 @@ class AIConfig(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     provider = Column(String(50), nullable=False)          # openai | anthropic | openai_compatible
-    model_name = Column(String(100), nullable=False)       # e.g. gpt-4o
+    model_name = Column(String(100), nullable=False)       # e.g. gpt-5.4
     api_key_encrypted = Column(LargeBinary, nullable=False)
     base_url = Column(String(500), nullable=True)          # for openai_compatible providers
-    temperature = Column(Float, default=0.7)
-    max_tokens = Column(Integer, default=4096)
+    temperature = Column(Float, default=0.2)
+    max_tokens = Column(Integer, default=8192)
     is_active = Column(Boolean, default=True)
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import Diagram as DiagramModel, Product as ProductModel, User as UserModel, ProductCollaborator
+from app.models.diagram import graph_rev
 from app.models.enums import UserRole
 from app.schemas import Diagram, DiagramCreate, DiagramUpdate
 from app.services import VersionService
@@ -159,6 +160,20 @@ def update_diagram(
         raise PermissionDenied("Not authorized to modify this diagram")
 
     update_data = diagram.model_dump(exclude_unset=True)
+    base_rev = update_data.pop("base_rev", None)
+
+    # Hold the row until commit, so two saves (or a save and a merge) can't both
+    # pass the check below.
+    db.refresh(db_diagram, with_for_update=True)
+    if (
+        base_rev is not None
+        and "diagram_data" in update_data
+        and db_diagram.graph_rev not in (base_rev, graph_rev(update_data["diagram_data"]))
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This diagram changed since you loaded it. Reload it before saving.",
+        )
 
     # Extract version-related fields
     version_comment = update_data.pop("version_comment", None)
@@ -184,11 +199,13 @@ def update_diagram(
 
     if should_version:
         try:
-            VersionService.create_version(
-                db=db,
-                diagram=db_diagram,
-                comment=version_comment
-            )
+            with db.begin_nested():
+                VersionService.create_version(
+                    db=db,
+                    diagram=db_diagram,
+                    comment=version_comment,
+                    commit=False,
+                )
         except Exception as e:
             # Log error but don't fail the update
             print(f"Failed to create version: {str(e)}")

@@ -48,6 +48,9 @@ Create a ThreatAtlas **API token** (Settings → API Tokens) and store it as a C
 secret named `THREATATLAS_TOKEN`. Set `THREATATLAS_URL` to your instance base
 URL and `PRODUCT_ID` to the product you want to gate.
 
+The gate only reads, so leave "Allow direct writes" off. Tokens expire after 90 days
+by default; pick a longer lifetime if you can't rotate the secret that often.
+
 ---
 
 ## GitHub Actions

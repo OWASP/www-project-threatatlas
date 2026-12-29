@@ -5,10 +5,10 @@ Each diagram room tracks connected users. Messages:
     {type: "room_state", users: [...]}
     {type: "user_joined", user: {...}}
     {type: "user_left",   user: {...}}
-    {type: "diagram_updated", user_name: str, user_id: int}
+    {type: "diagram_updated", user_name: str, user_id: int, base: str | null, rev: str}
     {type: "error", message: str}
   client → server:
-    {type: "diagram_saved"}   → broadcast diagram_updated to other users
+    {type: "diagram_saved", base, rev}   → broadcast diagram_updated to other users
     (all other types silently ignored)
 """
 
@@ -22,6 +22,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from jose import JWTError
 from sqlalchemy.orm import Session
 
+from app.auth.dependencies import api_token_scopes
 from app.auth.jwt import decode_access_token
 from app.database import SessionLocal
 from app.models import User
@@ -179,10 +180,12 @@ async def diagram_presence(websocket: WebSocket, diagram_id: int) -> None:
     db = SessionLocal()
     try:
         user = _authenticate(token, db)
+        scopes = api_token_scopes(token, db)
+        token_may_write = scopes is None or "mcp:write" in scopes
     finally:
         db.close()
 
-    if user is None:
+    if user is None or user.must_change_password:
         await websocket.send_json({"type": "error", "message": "unauthorized"})
         await websocket.close(code=4401)
         return
@@ -230,14 +233,14 @@ async def diagram_presence(websocket: WebSocket, diagram_id: int) -> None:
                 continue
             msg_type = data.get("type")
 
-            if msg_type in MUTATING_MESSAGE_TYPES and not _can_edit_diagram(user_id, diagram_id):
+            if msg_type in MUTATING_MESSAGE_TYPES and not (token_may_write and _can_edit_diagram(user_id, diagram_id)):
                 await websocket.send_json({"type": "error", "message": "read_only"})
                 continue
 
             if msg_type == "diagram_saved":
                 await manager.broadcast(
                     diagram_id,
-                    {"type": "diagram_updated", "user_name": user_name, "user_id": user_id},
+                    {"type": "diagram_updated", "user_name": user_name, "user_id": user_id, "base": data.get("base"), "rev": data.get("rev")},
                     exclude_ws=websocket,
                 )
             elif msg_type == "cursor_move":
@@ -261,6 +264,7 @@ async def diagram_presence(websocket: WebSocket, diagram_id: int) -> None:
                         "type": "diagram_sync",
                         "user_id": user_id,
                         "user_name": user_name,
+                        "rev": data.get("rev"),
                         "nodes": data.get("nodes", []),
                         "edges": data.get("edges", []),
                     },

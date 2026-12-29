@@ -1,4 +1,35 @@
+import os
+import secrets
+from pathlib import Path
+
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Shipped as the default in earlier releases, so anyone can sign tokens with it.
+# Never used as the key; kept to read secrets that were encrypted with it.
+PUBLIC_DEFAULT_KEY = "your-secret-key-here-change-in-production"
+
+# In Docker this folder is a volume, so the key survives rebuilds.
+SECRET_KEY_FILE = Path(__file__).resolve().parents[1] / "data" / "secret_key"
+
+
+def load_or_create_secret_key(path: Path) -> str:
+    """This install's own random key, created on first start."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # O_EXCL: if two processes start together, only one creates the key.
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_hex(32))
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        raise ValueError(f"SECRET_KEY is not set and {path} can't be written ({exc}). Set SECRET_KEY.") from exc
+    key = path.read_text().strip()
+    if len(key) < 32:
+        raise ValueError(f"{path} doesn't hold a valid key. Set SECRET_KEY, or delete the file to create a new one.")
+    return key
+
 
 
 class Settings(BaseSettings):
@@ -13,7 +44,8 @@ class Settings(BaseSettings):
     debug: bool = True
 
     # Security
-    secret_key: str = "your-secret-key-here-change-in-production"
+    # Leave empty to use a random key generated on first start (SECRET_KEY_FILE).
+    secret_key: str = Field(default="", validate_default=True)
 
     # JWT Authentication
     algorithm: str = "HS256"
@@ -47,6 +79,13 @@ class Settings(BaseSettings):
     # AI provider TLS — set when the provider (Azure OpenAI, LiteLLM, etc.) sits
     # behind a corporate proxy signed by an internal CA not in the system trust store.
     ai_ca_bundle_path: str = ""
+
+    @field_validator("secret_key")
+    @classmethod
+    def _never_use_a_public_key(cls, value: str) -> str:
+        if value.strip() in ("", PUBLIC_DEFAULT_KEY):
+            return load_or_create_secret_key(SECRET_KEY_FILE)
+        return value
 
     model_config = SettingsConfigDict(
         env_file=".env",

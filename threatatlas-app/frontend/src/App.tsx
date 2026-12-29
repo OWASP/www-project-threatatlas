@@ -12,6 +12,7 @@ import ComponentLibrary from '@/pages/ComponentLibrary';
 import Analytics from '@/pages/Analytics';
 import Login from '@/pages/Login';
 import AuthCallback from '@/pages/AuthCallback';
+import ConnectAgent from '@/pages/ConnectAgent';
 import Changelog from '@/pages/Changelog';
 import About from '@/pages/About';
 import UserGuide from '@/pages/UserGuide';
@@ -37,6 +38,7 @@ import {
 import { BreadcrumbProvider, useBreadcrumb } from '@/contexts/BreadcrumbContext';
 import { Input } from '@/components/ui/input';
 import NotificationBell from '@/components/NotificationBell';
+import ThemeSwitch from '@/components/ThemeSwitch';
 
 function HeaderBreadcrumb() {
   const location = useLocation();
@@ -146,7 +148,8 @@ function AppContent() {
             <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
             <HeaderBreadcrumb />
           </div>
-          <div className="flex items-center gap-1 px-4">
+          <div className="flex items-center gap-2 px-4">
+            <ThemeSwitch />
             <NotificationBell />
           </div>
         </header>
@@ -183,6 +186,7 @@ export function App() {
             <Route path="/login" element={<ErrorBoundary><Login /></ErrorBoundary>} />
             <Route path="/auth/callback" element={<ErrorBoundary><AuthCallback /></ErrorBoundary>} />
             <Route path="/accept-invitation/:token" element={<ErrorBoundary><AcceptInvitation /></ErrorBoundary>} />
+            <Route path="/connect" element={<ErrorBoundary><ProtectedRoute><ConnectAgent /></ProtectedRoute></ErrorBoundary>} />
             <Route
               path="/*"
               element={

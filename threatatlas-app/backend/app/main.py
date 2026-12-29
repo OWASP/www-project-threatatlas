@@ -39,6 +39,7 @@ from app.routers import ai_config, ai_conversations
 from app.routers import api_tokens
 from app.routers import audit
 from app.routers import collaboration
+from app.routers import changesets
 from app.routers import integrations
 from app.routers import component_templates
 from app.routers import search
@@ -46,7 +47,7 @@ from app.routers import analytics
 from app.routers import attack
 from app.routers import approvals
 from app.routers import notifications
-from app.routers import mcp_oauth_ui
+from app.routers import mcp_sessions
 from app.routers.scim import ScimError
 
 
@@ -64,6 +65,9 @@ async def lifespan(app: FastAPI):
     from app.seed import seed_knowledge_base
 
     seed_knowledge_base()
+    import asyncio
+    from app.services.collab_events import bind_loop
+    bind_loop(asyncio.get_running_loop())
     async with AsyncExitStack() as stack:
         await stack.enter_async_context(mcp.session_manager.run())
         yield
@@ -154,14 +158,12 @@ app.include_router(analytics.router, prefix="/api")
 app.include_router(attack.router, prefix="/api")
 app.include_router(approvals.router, prefix="/api")
 app.include_router(notifications.router, prefix="/api")
+app.include_router(changesets.router, prefix="/api")
+app.include_router(mcp_sessions.router, prefix="/api")
 # WebSocket collaboration endpoint — no /api prefix, lives at /ws/diagrams/{id}
 app.include_router(collaboration.router)
 # SCIM endpoints are mounted at /scim/v2 (not /api) per RFC 7644 convention.
 app.include_router(scim.router)
-# Browser login/consent page for the /mcp OAuth flow — no prefix, paths are
-# /oauth/login and /oauth/consent. Must be registered before the root MCP
-# mount below so these routes match first.
-app.include_router(mcp_oauth_ui.router)
 
 
 @app.exception_handler(ScimError)
@@ -197,7 +199,7 @@ def health_check():
 # /.well-known/oauth-protected-resource/mcp) as siblings — RFC 8414/9728
 # discovery expects those at the domain root, not under an "/mcp" prefix.
 # Mounting at "/" as the LAST route means every route above (all /api/...,
-# /, /health, /oauth/..., /scim/...) still matches first; only paths none of
+# /, /health, /scim/...) still matches first; only paths none of
 # them own fall through to this sub-app.
 from app.mcp.server import mcp_asgi_app  # noqa: E402
 app.mount("/", mcp_asgi_app)

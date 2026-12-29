@@ -11,6 +11,8 @@ _PASSWORD_RULES = (
 
 
 def _validate_password(value: str) -> str:
+    if value == "Admin@1234":
+        raise ValueError("Choose a password other than the default one.")
     if len(value) < 8:
         raise ValueError(_PASSWORD_RULES)
     if not re.search(r'[A-Z]', value):
@@ -101,6 +103,7 @@ class User(UserBase):
     role: Literal['admin', 'standard', 'read_only']
     effective_role: Literal['admin', 'standard', 'read_only']
     ldap_provider: str | None = None
+    must_change_password: bool = False
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

@@ -28,6 +28,7 @@ class ProductBase(BaseModel):
     jira_project_key: str | None = Field(default=None, max_length=50)
     reviewer: str | None = Field(default=None, max_length=500)
     contributors: str | None = None
+    agent_write_mode: Literal["propose", "direct"] = "propose"
 
     @field_validator("repository_url", "confluence_url", "application_url", "owner_email", "jira_project_key", mode="before")
     @classmethod
@@ -58,6 +59,7 @@ class ProductUpdate(ProductBase):
     """Schema for updating a Product."""
     name: str | None = None
     is_public: bool | None = None
+    agent_write_mode: Literal["propose", "direct"] | None = None
 
 
 class Product(ProductBase):

@@ -8,14 +8,19 @@ existing ciphertexts — operators must re-save OIDC client secrets after rotati
 import base64
 import hashlib
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
-from app.config import settings
+from app.config import PUBLIC_DEFAULT_KEY, settings
 
 
-def _fernet() -> Fernet:
-    digest = hashlib.sha256(settings.secret_key.encode("utf-8")).digest()
-    return Fernet(base64.urlsafe_b64encode(digest))
+def _fernet_for(secret: str) -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret.encode("utf-8")).digest()))
+
+
+def _fernet() -> MultiFernet:
+    # Encrypts with the first key. The second only reads what older releases
+    # stored under the public default; re-saving a secret moves it to the first.
+    return MultiFernet([_fernet_for(settings.secret_key), _fernet_for(PUBLIC_DEFAULT_KEY)])
 
 
 def encrypt_secret(plaintext: str) -> str:

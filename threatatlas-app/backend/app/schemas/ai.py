@@ -11,8 +11,8 @@ class AIConfigCreate(BaseModel):
     model_name: str
     api_key: str
     base_url: str | None = None
-    temperature: float = 0.7
-    max_tokens: int = 4096
+    temperature: float = 0.2
+    max_tokens: int = 8192
 
     @field_validator("model_name")
     @classmethod

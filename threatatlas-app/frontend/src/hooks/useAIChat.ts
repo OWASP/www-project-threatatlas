@@ -33,7 +33,9 @@ export interface Proposal {
   impact?: number;
   risk_score?: number;
   severity?: 'low' | 'medium' | 'high' | 'critical';
-  status: 'pending' | 'approved' | 'dismissed';
+  status: 'pending' | 'approved' | 'dismissed' | 'filed';
+  changeset_id?: number;
+  changeset_item_id?: number;
 }
 
 export interface ChatMessage {
@@ -59,9 +61,11 @@ interface UseAIChatOptions {
   frameworkId: number | null;
   onModelCreated?: (modelId: number, model: { id: number; name: string; framework_id: number; framework_name: string }) => void;
   onProposalApproved?: () => void;
+  /** Fired when proposals were sent to a review branch instead of being applied. */
+  onProposalFiled?: () => void;
 }
 
-export function useAIChat({ diagramId, activeModelId, frameworkId, onModelCreated, onProposalApproved }: UseAIChatOptions) {
+export function useAIChat({ diagramId, activeModelId, frameworkId, onModelCreated, onProposalApproved, onProposalFiled }: UseAIChatOptions) {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -256,6 +260,18 @@ export function useAIChat({ diagramId, activeModelId, frameworkId, onModelCreate
       const res = await aiConversationsApi.approveProposal(activeConvId, messageId, proposalId);
       const result = res.data as any;
 
+      if (result?.type === 'filed') {
+        // Product requires review: the proposal went to a review branch instead of the diagram.
+        setMessages((prev) => prev.map((m) => m.id !== messageId ? m : {
+          ...m,
+          proposals: m.proposals?.map((p) => p.id === proposalId
+            ? { ...p, status: 'filed' as const, changeset_id: result.changeset_id } : p),
+        }));
+        toast.success(`Sent to review branch "${result.changeset_name}". Approve and merge it in Review.`);
+        onProposalFiled?.();
+        return;
+      }
+
       const _MODEL_BEARING = new Set(['threat', 'mitigation', 'suggest_kb_threat', 'suggest_kb_mitigation']);
       setMessages((prev) =>
         prev.map((m) => {
@@ -315,7 +331,7 @@ export function useAIChat({ diagramId, activeModelId, frameworkId, onModelCreate
     } catch (err: any) {
       toast.error(err.response?.data?.detail || 'Failed to approve proposal');
     }
-  }, [activeConvId, onModelCreated, onProposalApproved]);
+  }, [activeConvId, onModelCreated, onProposalApproved, onProposalFiled]);
 
   const dismissProposal = useCallback(async (
     messageId: number, proposalId: string
@@ -364,6 +380,21 @@ export function useAIChat({ diagramId, activeModelId, frameworkId, onModelCreate
       const res = await aiConversationsApi.approveAll(activeConvId);
       const { created_threats, created_mitigations, created_models } = res.data as any;
 
+      if ((res.data as any)?.type === 'filed') {
+        const filedNote = res.data as any;
+        setMessages((prev) => prev.map((m) => ({
+          ...m,
+          proposals: m.proposals?.map((p) =>
+            p.status === 'pending' && p.type !== 'remove_threat' && p.type !== 'remove_mitigation'
+              ? { ...p, status: 'filed' as const, changeset_id: filedNote.changeset_id } : p),
+        })));
+        toast.success(filedNote.filed
+          ? `${filedNote.filed} proposal${filedNote.filed !== 1 ? 's' : ''} sent to review branch "${filedNote.changeset_name}"`
+          : 'Nothing pending to send');
+        onProposalFiled?.();
+        return;
+      }
+
       setMessages((prev) =>
         prev.map((m) => ({
           ...m,
@@ -391,7 +422,7 @@ export function useAIChat({ diagramId, activeModelId, frameworkId, onModelCreate
     } catch (err: any) {
       toast.error(err.response?.data?.detail || 'Failed to approve all proposals');
     }
-  }, [activeConvId, onModelCreated, onProposalApproved]);
+  }, [activeConvId, onModelCreated, onProposalApproved, onProposalFiled]);
 
   // Pending model-creation proposals (shown separately — must be approved before threats)
   const pendingModelCount = messages.reduce(

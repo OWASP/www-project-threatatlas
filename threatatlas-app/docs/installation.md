@@ -37,7 +37,7 @@ A default admin account is created automatically on first run:
 | Email | `admin@acme.com` |
 | Password | `Admin@1234` |
 
-> ⚠️ **Change these credentials immediately** after your first login, especially in shared or production environments.
+You are asked to choose a new password at first login. Until you do, the account can't be used for anything else, including the API and MCP.
 
 ---
 
@@ -57,7 +57,9 @@ cp .env.example .env
 | Local dev (no Docker) | No | Yes | Yes |
 
 ### Important Settings:
-- **`SECRET_KEY`**: Change this to a long random string for security.
+- **`SECRET_KEY`**: Signs logins and encrypts stored secrets. Leave it empty and a random key is generated on first
+  start and kept in the `backend_data` volume (`backend/data/` without Docker). Back it up with your database: without
+  it, stored AI, SSO and Jira credentials have to be entered again. Set it yourself if you run several backend instances.
 - **`POSTGRES_PASSWORD`**: Change the default before any shared or production deployment.
 - **`SMTP Settings`**: Required for email invitation links to work.
 - **`VITE_API_URL`**: Leave empty for the recommended same-origin Docker setup.
@@ -71,7 +73,7 @@ cp .env.example .env
 
 For production environments, ensure the following:
 
-1. **Security**: Update the `POSTGRES_PASSWORD` and use a strong `SECRET_KEY`.
+1. **Security**: Update the `POSTGRES_PASSWORD`.
 2. **Debug Mode**: Set `DEBUG=False` in your `.env`.
 3. **HTTPS**: Use a reverse proxy like Nginx or Traefik to handle SSL certificates.
 4. **Resources**: Define CPU and Memory limits in your `docker-compose.yml`.
@@ -79,6 +81,11 @@ For production environments, ensure the following:
 ---
 
 ## 💾 Database Management
+
+### Upgrading from a version with the default `SECRET_KEY`
+If you never set `SECRET_KEY`, the upgrade switches you to a generated key. Everyone has to sign in again. Stored AI, SSO,
+LDAP and Jira credentials keep working, but they were encrypted with a key that is public, so re-enter them (and rotate
+them if others could read your database).
 
 ### Manual Migrations
 If the database doesn't populate automatically, run:

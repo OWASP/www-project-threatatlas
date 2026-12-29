@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import hashlib
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -30,8 +32,15 @@ def _hash(raw: str) -> str:
 
 # ── Schemas ───────────────────────────────────────────────────────────────────
 
+McpScope = Literal["mcp:read", "mcp:propose", "mcp:write"]
+
+
 class ApiTokenCreate(BaseModel):
     name: str
+    # Permissions, for both the REST API and MCP. Default: read + propose, so a
+    # token handed to an agent can never change a diagram without human review.
+    mcp_scopes: list[McpScope] = ["mcp:read", "mcp:propose"]
+    expires_in_days: int | None = Field(default=90, ge=1, le=3650)  # null = never
 
 
 class ApiTokenRead(BaseModel):
@@ -41,6 +50,7 @@ class ApiTokenRead(BaseModel):
     last_used_at: datetime | None = None
     expires_at: datetime | None = None
     created_at: datetime
+    mcp_scopes: list[str] | None = None
 
     class Config:
         from_attributes = True
@@ -85,6 +95,10 @@ def create_token(
         token_hash=_hash(raw),
         prefix=prefix,
         user_id=current_user.id,
+        mcp_scopes=sorted(set(payload.mcp_scopes) | {"mcp:read"}),
+        expires_at=(
+            datetime.now(timezone.utc) + timedelta(days=payload.expires_in_days) if payload.expires_in_days else None
+        ),
     )
     db.add(row)
     db.commit()
@@ -96,6 +110,7 @@ def create_token(
         last_used_at=row.last_used_at,
         expires_at=row.expires_at,
         created_at=row.created_at,
+        mcp_scopes=row.mcp_scopes,
         token=raw,
     )
 
