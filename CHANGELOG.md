@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Release notes are kept in sync with the in-app changelog (`threatatlas-app/frontend/src/data/changelog.json`).
 
-## [Unreleased]
+## [0.9.2] - 2026-12-29
 
 ### Added
 
@@ -27,6 +27,10 @@ Release notes are kept in sync with the in-app changelog (`threatatlas-app/front
 - The default admin password must be changed at first sign-in, and password forms show which rules are still missing as you type.
 - A random SECRET_KEY is generated on first start when none is set. If you were running on the old default, everyone has to sign in again after upgrading. Stored credentials keep working, but re-enter them so they are encrypted with the new key.
 - JPG diagram export has a higher resolution and follows the light or dark theme.
+- Diagram editor toolbar: model actions, view options, and import and export are now grouped into menus, and details hide as the window gets narrower, so buttons no longer overlap.
+- The right panel in the diagram editor opens when you select an element or start the AI chat, and closes when nothing is selected.
+- The theme switch (light, system, dark) moved from the account menu to the top bar, next to the notification bell.
+- The overview map was removed from the diagram editor. Use View → Fit to screen to see the whole diagram.
 
 ### Fixed
 
@@ -36,6 +40,7 @@ Release notes are kept in sync with the in-app changelog (`threatatlas-app/front
 - The Inspector no longer shows threats and mitigations from a previously selected element.
 - Threats and mitigations keep their order after you update an assessment or comment.
 - Building the backend Docker image works again with current PDM versions.
+- Diagrams no longer open with an element already selected from the last save, and a collaborator's selection no longer replaces yours.
 
 ## [0.9.1] - 2026-09-30
 

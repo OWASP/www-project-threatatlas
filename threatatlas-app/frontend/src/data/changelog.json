@@ -1,8 +1,8 @@
 [
   {
-    "version": "unreleased",
+    "version": "0.9.2",
     "date": "2026-12-29",
-    "tag": "unreleased",
+    "tag": "feature",
     "entries": [
       {
         "type": "added",
@@ -57,6 +57,22 @@
         "text": "JPG diagram export has a higher resolution and follows the light or dark theme."
       },
       {
+        "type": "improved",
+        "text": "Diagram editor toolbar: model actions, view options, and import and export are now grouped into menus, and details hide as the window gets narrower, so buttons no longer overlap."
+      },
+      {
+        "type": "improved",
+        "text": "The right panel in the diagram editor opens when you select an element or start the AI chat, and closes when nothing is selected."
+      },
+      {
+        "type": "improved",
+        "text": "The theme switch (light, system, dark) moved from the account menu to the top bar, next to the notification bell."
+      },
+      {
+        "type": "improved",
+        "text": "The overview map was removed from the diagram editor. Use View → Fit to screen to see the whole diagram."
+      },
+      {
         "type": "fixed",
         "text": "Saving a diagram from an outdated tab no longer overwrites newer changes. You choose whether to load the latest version or keep yours."
       },
@@ -79,6 +95,10 @@
       {
         "type": "fixed",
         "text": "Building the backend Docker image works again with current PDM versions."
+      },
+      {
+        "type": "fixed",
+        "text": "Diagrams no longer open with an element already selected from the last save, and a collaborator's selection no longer replaces yours."
       }
     ]
   },
